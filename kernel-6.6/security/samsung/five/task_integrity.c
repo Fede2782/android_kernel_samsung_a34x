@@ -15,26 +15,32 @@
  * GNU General Public License for more details.
  */
 
-#include <linux/task_integrity.h>
 #include <linux/file.h>
 #include <linux/fs.h>
 #include <linux/slab.h>
+// kernel_device_modules-6.18/drivers/five/five_src/task_integrity.c:41:12: error: no previous prototype for function 'five_task_integrity_cache_init' [-Werror,-Wmissing-prototypes]
+#include "five.h"
 #include "five_porting.h"
 #include "five_testing.h"
+#if IS_BUILTIN(CONFIG_FIVE)
+#include <linux/task_integrity.h>
+#else
+#include "task_integrity.h"
+#endif
 
 static struct kmem_cache *task_integrity_cache;
 
 __visible_for_testing
 void init_once(void *foo)
 {
-	struct task_integrity *intg = foo;
+	struct task_integrity *tint = foo;
 
-	memset(intg, 0, sizeof(*intg));
-	spin_lock_init(&intg->value_lock);
-	spin_lock_init(&intg->list_lock);
+	memset(tint, 0, sizeof(*tint));
+	spin_lock_init(&tint->value_lock);
+	spin_lock_init(&tint->list_lock);
 }
 
-static int __init task_integrity_cache_init(void)
+int __init five_task_integrity_cache_init(void)
 {
 	task_integrity_cache = kmem_cache_create("task_integrity_cache",
 			sizeof(struct task_integrity), 0,
@@ -46,24 +52,30 @@ static int __init task_integrity_cache_init(void)
 	return 0;
 }
 
-security_initcall(task_integrity_cache_init);
+#if IS_BUILTIN(CONFIG_FIVE)
+security_initcall(five_task_integrity_cache_init);
+#endif
 
 struct task_integrity *task_integrity_alloc(void)
 {
-	struct task_integrity *intg;
+	struct task_integrity *tint;
 
-	intg = kmem_cache_alloc(task_integrity_cache, GFP_KERNEL);
-	if (intg) {
-		atomic_set(&intg->usage_count, 1);
-		INIT_LIST_HEAD(&intg->events.list);
+	tint = kmem_cache_alloc(task_integrity_cache, GFP_KERNEL);
+	if (tint) {
+		atomic_set(&tint->usage_count, 1);
+		INIT_LIST_HEAD(&tint->events.list);
 	}
 
-	return intg;
+	return tint;
 }
 
-void task_integrity_free(struct task_integrity *intg)
+#if IS_MODULE(CONFIG_FIVE)
+EXPORT_SYMBOL_GPL(task_integrity_alloc);
+#endif
+
+void task_integrity_free(struct task_integrity *tint)
 {
-	if (intg) {
+	if (tint) {
 		/* These values should be changed under "value_lock" spinlock.
 		   But then lockdep prints warning because this function can be called
 		   from sw-irq (from function free_task).
@@ -71,28 +83,31 @@ void task_integrity_free(struct task_integrity *intg)
 		   only if usage_count is 0 (no reference to this struct),
 		   so changing these values without spinlock is safe.
 		*/
-		kfree(intg->label);
-		intg->label = NULL;
-		intg->user_value = INTEGRITY_NONE;
-		intg->value = INTEGRITY_NONE;
-		atomic_set(&intg->usage_count, 0);
+		tint->user_value = INTEGRITY_NONE;
+		tint->value = INTEGRITY_NONE;
+		atomic_set(&tint->usage_count, 0);
 
-		intg->reset_cause = CAUSE_UNSET;
-		if (intg->reset_file) {
-			fput(intg->reset_file);
-			intg->reset_file = NULL;
+		tint->reset_cause = CAUSE_UNSET;
+		if (tint->reset_file) {
+			fput(tint->reset_file);
+			tint->reset_file = NULL;
 		}
 
-		kmem_cache_free(task_integrity_cache, intg);
+		kmem_cache_free(task_integrity_cache, tint);
 	}
 }
 
+#if IS_MODULE(CONFIG_FIVE)
+EXPORT_SYMBOL_GPL(task_integrity_free);
+#endif
+
 void task_integrity_clear(struct task_integrity *tint)
 {
+	if (!tint)
+		return;
+
 	task_integrity_set(tint, INTEGRITY_NONE);
 	spin_lock(&tint->value_lock);
-	kfree(tint->label);
-	tint->label = NULL;
 	spin_unlock(&tint->value_lock);
 
 	tint->reset_cause = CAUSE_UNSET;
@@ -102,44 +117,19 @@ void task_integrity_clear(struct task_integrity *tint)
 	}
 }
 
-__visible_for_testing
-int copy_label(struct task_integrity *from, struct task_integrity *to)
-{
-	int ret = 0;
-	struct integrity_label *l = NULL;
-
-	if (task_integrity_read(from) && from->label)
-		l = from->label;
-
-	if (l) {
-		struct integrity_label *label;
-
-		label = kmalloc(sizeof(*label) + l->len, GFP_ATOMIC);
-		if (!label) {
-			ret = -ENOMEM;
-			goto exit;
-		}
-
-		label->len = l->len;
-		memcpy(label->data, l->data, label->len);
-		to->label = label;
-	}
-
-exit:
-	return ret;
-}
-
 int task_integrity_copy(struct task_integrity *from, struct task_integrity *to)
 {
-	int rc = -EPERM;
-	enum task_integrity_value value = task_integrity_read(from);
+	enum task_integrity_value value;
+
+	if (!from || !to)
+		return -EINVAL;
+
+	value = task_integrity_read(from);
 
 	task_integrity_set(to, value);
 
 	if (list_empty(&from->events.list))
 		to->user_value = value;
-
-	rc = copy_label(from, to);
 
 	to->reset_cause = from->reset_cause;
 	if (from->reset_file) {
@@ -147,7 +137,7 @@ int task_integrity_copy(struct task_integrity *from, struct task_integrity *to)
 		to->reset_file = from->reset_file;
 	}
 
-	return rc;
+	return 0;
 }
 
 #pragma GCC diagnostic push
@@ -158,18 +148,18 @@ char const * const tint_reset_cause_to_string(
 	static const char * const tint_cause2str[] = {
 		[CAUSE_UNSET] = "unset",
 		[CAUSE_UNKNOWN] = "unknown",
-		[CAUSE_MISMATCH_LABEL] = "mismatch-label",
+		[CAUSE_MISMATCH_LABEL] = "mismatch-label",                 // deprecated
 		[CAUSE_BAD_FS] = "bad-fs",
 		[CAUSE_NO_CERT] = "no-cert",
-		[CAUSE_INVALID_HASH_LENGTH] = "invalid-hash-length",
+		[CAUSE_INVALID_HASH_LENGTH] = "invalid-hash-length",       // deprecated
 		[CAUSE_INVALID_HEADER] = "invalid-header",
-		[CAUSE_CALC_HASH_FAILED] = "calc-hash-failed",
-		[CAUSE_INVALID_LABEL_DATA] = "invalid-label-data",
-		[CAUSE_INVALID_SIGNATURE_DATA] = "invalid-signature-data",
-		[CAUSE_INVALID_HASH] = "invalid-hash",
-		[CAUSE_INVALID_CALC_CERT_HASH] = "invalid-calc-cert-hash",
-		[CAUSE_INVALID_UPDATE_LABEL] = "invalid-update-label",
-		[CAUSE_INVALID_SIGNATURE] = "invalid-signature",
+		[CAUSE_CALC_HASH_FAILED] = "calc-hash-failed",             // deprecated
+		[CAUSE_INVALID_LABEL_DATA] = "invalid-label-data",         // deprecated
+		[CAUSE_INVALID_SIGNATURE_DATA] = "invalid-signature-data", // deprecated
+		[CAUSE_INVALID_HASH] = "invalid-hash",                     // deprecated
+		[CAUSE_INVALID_CALC_CERT_HASH] = "invalid-calc-cert-hash", // deprecated
+		[CAUSE_INVALID_UPDATE_LABEL] = "invalid-update-label",     // deprecated
+		[CAUSE_INVALID_SIGNATURE] = "invalid-signature",           // deprecated
 		[CAUSE_UKNOWN_FIVE_DATA] = "unknown-five-data",
 		[CAUSE_PTRACE] = "ptrace",
 		[CAUSE_VMRW] = "vmrw",
@@ -183,6 +173,7 @@ char const * const tint_reset_cause_to_string(
 
 	return tint_cause2str[cause];
 }
+
 #pragma GCC diagnostic pop
 
 /*
@@ -191,28 +182,27 @@ char const * const tint_reset_cause_to_string(
  * Only first call of this function per task will have effect, because first
  * reason will be root cause.
  */
-void task_integrity_set_reset_reason(struct task_integrity *intg,
+void task_integrity_set_reset_reason(struct task_integrity *tint,
 	enum task_integrity_reset_cause cause, struct file *file)
 {
 	(void)file;
-	if (intg->reset_cause != CAUSE_UNSET)
+	if (!tint || tint->reset_cause != CAUSE_UNSET)
 		return;
 
-	intg->reset_cause = cause;
+	tint->reset_cause = cause;
 #ifdef CONFIG_FIVE_DEBUG
 	if (file) {
 		get_file(file);
-		intg->reset_file = file;
+		tint->reset_file = file;
 	}
 #endif
 }
 
-#if defined(CONFIG_SEC_KUNIT)
+#if IS_BUILTIN(CONFIG_FIVE) && defined(CONFIG_SEC_KUNIT)
 EXPORT_SYMBOL_GPL(tint_reset_cause_to_string);
 EXPORT_SYMBOL_GPL(task_integrity_set_reset_reason);
 EXPORT_SYMBOL_GPL(task_integrity_free);
 EXPORT_SYMBOL_GPL(task_integrity_copy);
 EXPORT_SYMBOL_GPL(task_integrity_clear);
 EXPORT_SYMBOL_GPL(init_once);
-EXPORT_SYMBOL_GPL(copy_label);
 #endif

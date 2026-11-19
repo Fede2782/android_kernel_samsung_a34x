@@ -15,7 +15,13 @@
  * GNU General Public License for more details.
  */
 
+#if IS_BUILTIN(CONFIG_FIVE)
 #include <linux/task_integrity.h>
+#else
+#include <linux/sched.h>
+#include "task_integrity.h"
+#endif
+
 #include "five_audit.h"
 #include "five_state.h"
 #include "five_hooks.h"
@@ -27,11 +33,11 @@ enum task_integrity_state_cause {
 	STATE_CAUSE_DIGSIG,
 	STATE_CAUSE_DMV_PROTECTED,
 	STATE_CAUSE_TRUSTED,
-	STATE_CAUSE_HMAC,
-	STATE_CAUSE_SYSTEM_LABEL,
+	STATE_CAUSE_HMAC,           // deprecated
+	STATE_CAUSE_SYSTEM_LABEL,   // deprecated
 	STATE_CAUSE_NOCERT,
 	STATE_CAUSE_TAMPERED,
-	STATE_CAUSE_MISMATCH_LABEL,
+	STATE_CAUSE_MISMATCH_LABEL, // deprecated
 	STATE_CAUSE_FSV_PROTECTED
 };
 
@@ -175,68 +181,12 @@ const char *task_integrity_reset_str(
 		str = "reset_integrity";
 		break;
 	}
-
 	return str;
 }
 
-__visible_for_testing
-int is_system_label(struct integrity_label *label)
-{
-	if (label && label->len == 0)
-		return 1; /* system label */
-
-	return 0;
-}
-
-__visible_for_testing
-inline int integrity_label_cmp(struct integrity_label *l1,
-					struct integrity_label *l2)
-{
-	return 0;
-}
-
-__visible_for_testing
-int verify_or_update_label(struct task_integrity *intg,
-		struct five_iint_cache *iint)
-{
-	struct integrity_label *l;
-	struct integrity_label *file_label = iint->five_label;
-	int rc = 0;
-
-	if (!file_label) /* digsig doesn't have label */
-		return 0;
-
-	if (is_system_label(file_label))
-		return 0;
-
-	spin_lock(&intg->value_lock);
-	l = intg->label;
-
-	if (l) {
-		if (integrity_label_cmp(file_label, l)) {
-			rc = -EPERM;
-			goto out;
-		}
-	} else {
-		struct integrity_label *new_label;
-
-		new_label = kmalloc(sizeof(file_label->len) + file_label->len,
-				GFP_ATOMIC);
-		if (!new_label) {
-			rc = -ENOMEM;
-			goto out;
-		}
-
-		new_label->len = file_label->len;
-		memcpy(new_label->data, file_label->data, new_label->len);
-		intg->label = new_label;
-	}
-
-out:
-	spin_unlock(&intg->value_lock);
-
-	return rc;
-}
+#if IS_MODULE(CONFIG_FIVE)
+EXPORT_SYMBOL_GPL(task_integrity_reset_str);
+#endif
 
 __visible_for_testing
 bool set_first_state(struct five_iint_cache *iint,
@@ -252,26 +202,16 @@ bool set_first_state(struct five_iint_cache *iint,
 	task_integrity_clear(integrity);
 
 	switch (status) {
-	case FIVE_FILE_RSA:
-		if (trusted_file) {
-			cause = STATE_CAUSE_TRUSTED;
-			tint = INTEGRITY_PRELOAD_ALLOW_SIGN;
-		} else {
-			cause = STATE_CAUSE_DIGSIG;
-			tint = INTEGRITY_PRELOAD;
-		}
-		break;
 	case FIVE_FILE_FSVERITY:
 	case FIVE_FILE_DMVERITY:
 		if (trusted_file) {
 			cause = STATE_CAUSE_TRUSTED;
-			tint = INTEGRITY_DMVERITY_ALLOW_SIGN;
 		} else {
 			cause = (status == FIVE_FILE_FSVERITY)
 				? STATE_CAUSE_FSV_PROTECTED
 				: STATE_CAUSE_DMV_PROTECTED;
-			tint = INTEGRITY_DMVERITY;
 		}
+		tint = INTEGRITY_DMVERITY;
 		break;
 	case FIVE_FILE_HMAC:
 		cause = STATE_CAUSE_HMAC;
@@ -305,18 +245,13 @@ bool set_next_state(struct five_iint_cache *iint,
 {
 	bool is_newstate = false;
 	enum five_file_integrity status = five_get_cache_status(iint);
-	bool has_digsig = (status == FIVE_FILE_RSA);
 	bool dmv_protected = (status == FIVE_FILE_DMVERITY);
 	bool fsv_protected = (status == FIVE_FILE_FSVERITY);
 	bool xv_protected = dmv_protected || fsv_protected;
-	struct integrity_label *label = iint->five_label;
 	enum task_integrity_state_cause cause = STATE_CAUSE_UNKNOWN;
 	enum task_integrity_value state_tint = INTEGRITY_NONE;
 
 	result->new_tint = result->prev_tint = task_integrity_read(integrity);
-
-	if (has_digsig)
-		return is_newstate;
 
 	if (status == FIVE_FILE_UNKNOWN || status == FIVE_FILE_FAIL) {
 		spin_lock(&integrity->value_lock);
@@ -331,30 +266,8 @@ bool set_next_state(struct five_iint_cache *iint,
 		goto out;
 	}
 
-	if (verify_or_update_label(integrity, iint)) {
-		spin_lock(&integrity->value_lock);
-		cause = STATE_CAUSE_MISMATCH_LABEL;
-		state_tint = INTEGRITY_NONE;
-		is_newstate = true;
-		goto out;
-	}
-
 	spin_lock(&integrity->value_lock);
 	switch (integrity->value) {
-	case INTEGRITY_PRELOAD_ALLOW_SIGN:
-		if (xv_protected) {
-			cause = fsv_protected ? STATE_CAUSE_FSV_PROTECTED
-						: STATE_CAUSE_DMV_PROTECTED;
-			state_tint = INTEGRITY_DMVERITY_ALLOW_SIGN;
-		} else if (is_system_label(label)) {
-			cause = STATE_CAUSE_SYSTEM_LABEL;
-			state_tint = INTEGRITY_MIXED_ALLOW_SIGN;
-		} else {
-			cause = STATE_CAUSE_HMAC;
-			state_tint = INTEGRITY_MIXED;
-		}
-		is_newstate = true;
-		break;
 	case INTEGRITY_PRELOAD:
 		if (xv_protected) {
 			cause = fsv_protected ? STATE_CAUSE_FSV_PROTECTED
@@ -366,29 +279,10 @@ bool set_next_state(struct five_iint_cache *iint,
 		}
 		is_newstate = true;
 		break;
-	case INTEGRITY_MIXED_ALLOW_SIGN:
-		if (!xv_protected && !is_system_label(label)) {
-			cause = STATE_CAUSE_HMAC;
-			state_tint = INTEGRITY_MIXED;
-			is_newstate = true;
-		}
-		break;
 	case INTEGRITY_DMVERITY:
 		if (!xv_protected) {
 			cause = STATE_CAUSE_HMAC;
 			state_tint = INTEGRITY_MIXED;
-			is_newstate = true;
-		}
-		break;
-	case INTEGRITY_DMVERITY_ALLOW_SIGN:
-		if (!xv_protected) {
-			if (is_system_label(label)) {
-				cause = STATE_CAUSE_SYSTEM_LABEL;
-				state_tint = INTEGRITY_MIXED_ALLOW_SIGN;
-			} else {
-				cause = STATE_CAUSE_HMAC;
-				state_tint = INTEGRITY_MIXED;
-			}
 			is_newstate = true;
 		}
 		break;
@@ -397,7 +291,7 @@ bool set_next_state(struct five_iint_cache *iint,
 	case INTEGRITY_NONE:
 		break;
 	default:
-		// Unknown state
+		// Unknown or unused (deprecated) state
 		cause = STATE_CAUSE_UNKNOWN;
 		state_tint = INTEGRITY_NONE;
 		is_newstate = true;
@@ -447,13 +341,10 @@ void five_state_proceed(struct task_integrity *integrity,
 	}
 }
 
-#if defined(CONFIG_SEC_KUNIT)
-EXPORT_SYMBOL_GPL(verify_or_update_label);
+#if IS_BUILTIN(CONFIG_FIVE) && defined(CONFIG_SEC_KUNIT)
 EXPORT_SYMBOL_GPL(task_integrity_state_str);
 EXPORT_SYMBOL_GPL(state_to_reason_cause);
 EXPORT_SYMBOL_GPL(set_next_state);
 EXPORT_SYMBOL_GPL(set_first_state);
-EXPORT_SYMBOL_GPL(is_system_label);
-EXPORT_SYMBOL_GPL(integrity_label_cmp);
 EXPORT_SYMBOL_GPL(five_state_proceed);
 #endif

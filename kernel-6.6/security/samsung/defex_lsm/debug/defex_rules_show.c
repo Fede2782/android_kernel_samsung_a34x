@@ -18,11 +18,15 @@ const struct feature_match_entry feature_match[] = {
 	{"feature_immutable_path_open", feature_immutable_path_open},
 	{"feature_immutable_path_write", feature_immutable_path_write},
 	{"feature_immutable_root", feature_immutable_root},
-	{"feature_immutable_src_exception", feature_immutable_src_exception},
+	{"feature_immutable_src_open_exception", feature_immutable_src_open_exception},
+	{"feature_immutable_src_write_exception", feature_immutable_src_write_exception},
 	{"feature_immutable_dst_exception", feature_immutable_dst_exception},
 	{"feature_umhbin_path", feature_umhbin_path},
 	{"feature_integrity_check", feature_integrity_check},
 	{"feature_immutable_tgt_exception", feature_immutable_tgt_exception},
+	{"feature_immutable_link", feature_immutable_link},
+	{"feature_link_protection", feature_link_protection},
+	{"feature_link_src_exception",feature_link_src_exception},
 };
 
 void feature_to_string(char *str, unsigned int flags)

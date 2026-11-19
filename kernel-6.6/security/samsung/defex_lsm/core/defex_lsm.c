@@ -127,7 +127,7 @@ bool is_boot_state_recovery(void)
 }
 
 #if KERNEL_VER_GTE(5, 6, 0)
-void __init defex_bootconfig_setup(void)
+static void __init defex_bootconfig_setup(void)
 {
 	char *value;
 

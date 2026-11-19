@@ -33,11 +33,15 @@ const struct feature_match_entry feature_match[] = {
 	{"feature_immutable_path_write", feature_immutable_path_write},
 	{"feature_immutable_root_v2", feature_immutable_root_v2},
 	{"feature_immutable_root", feature_immutable_root},
-	{"feature_immutable_src_exception", feature_immutable_src_exception},
+	{"feature_immutable_src_exception", feature_immutable_src_open_exception},
+	{"feature_immutable_src_write_exception", feature_immutable_src_write_exception},
 	{"feature_immutable_dst_exception", feature_immutable_dst_exception},
 	{"feature_umhbin_path", feature_umhbin_path},
 	{"feature_integrity_check", feature_integrity_check},
 	{"feature_immutable_tgt_exception", feature_immutable_tgt_exception},
+	{"feature_immutable_link", feature_immutable_link},
+	{"feature_link_protection", feature_link_protection},
+	{"feature_link_src_exception", feature_link_src_exception},
 };
 
 struct file_list_item {
@@ -301,12 +305,16 @@ void add_rule(const char *part1, const char *part2, unsigned int for_recovery,
 	(void)integrity;
 
 	/* Define the feature value for second part of the rule */
-	if (feature & feature_immutable_src_exception)
+	if (feature & feature_immutable_src_open_exception)
+		part2_feature |= feature_immutable_dst_exception;
+	if (feature & feature_immutable_src_write_exception)
 		part2_feature |= feature_immutable_dst_exception;
 	if (feature & feature_immutable_root)
 		part2_feature |= feature_immutable_root;
 	if (feature & feature_immutable_root_v2)
 		part2_feature |= feature_immutable_root_v2;
+	if (feature & feature_link_protection)
+		part2_feature |= feature_link_protection;
 
 	if (part1) {
 		item_part1 = add_tree_path(part1, for_recovery);

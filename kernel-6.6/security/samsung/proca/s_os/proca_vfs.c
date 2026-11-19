@@ -21,6 +21,7 @@
 #include <linux/uio.h>
 #include <linux/fsnotify.h>
 #include <linux/sched/xacct.h>
+#include <linux/ratelimit.h>
 
 #include <linux/fs_struct.h>
 #include <linux/mount.h>

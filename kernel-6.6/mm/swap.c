@@ -232,8 +232,8 @@ static void folio_batch_move_lru(struct folio_batch *fbatch, move_fn_t move_fn)
 static void folio_batch_add_and_move(struct folio_batch *fbatch,
 		struct folio *folio, move_fn_t move_fn)
 {
-	if (folio_batch_add(fbatch, folio) && !folio_test_large(folio) &&
-	    !lru_cache_disabled())
+	if (folio_batch_add(fbatch, folio) &&
+	    folio_may_be_lru_cached(folio) && !lru_cache_disabled())
 		return;
 	folio_batch_move_lru(fbatch, move_fn);
 }
@@ -511,6 +511,7 @@ void folio_add_lru(struct folio *folio)
 			folio_test_unevictable(folio), folio);
 	VM_BUG_ON_FOLIO(folio_test_lru(folio), folio);
 
+	trace_android_vh_folio_add_lru(folio);
 	/* see the comment in lru_gen_add_folio() */
 	if (lru_gen_enabled() && !folio_test_unevictable(folio) &&
 	    lru_gen_in_fault() && !(current->flags & PF_MEMALLOC)) {
@@ -736,6 +737,7 @@ void folio_deactivate(struct folio *folio)
 		local_unlock(&cpu_fbatches.lock);
 	}
 }
+EXPORT_SYMBOL_GPL(folio_deactivate);
 
 /**
  * folio_mark_lazyfree - make an anon folio lazyfree
@@ -990,6 +992,7 @@ void folios_put_refs(struct folio_batch *folios, unsigned int *refs)
 	for (i = 0, j = 0; i < folios->nr; i++) {
 		struct folio *folio = folios->folios[i];
 		unsigned int nr_refs = refs ? refs[i] : 1;
+		bool direct_free = false;
 
 		if (is_huge_zero_page(&folio->page))
 			continue;
@@ -1006,9 +1009,15 @@ void folios_put_refs(struct folio_batch *folios, unsigned int *refs)
 			continue;
 		}
 
+		trace_android_vh_folios_put_refs_direct_free_extent(folio, nr_refs,
+						&lruvec, flags, &direct_free);
+		if (direct_free)
+			goto try_to_free;
+
 		if (!folio_ref_sub_and_test(folio, nr_refs))
 			continue;
 
+try_to_free:
 		/* hugetlb has its own memcg */
 		if (folio_test_hugetlb(folio)) {
 			if (lruvec) {

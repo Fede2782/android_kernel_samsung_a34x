@@ -368,7 +368,7 @@ int proca_get_certificate_db(const char *pathname, char **certificate)
 	}
 
 	if (check_vendor) {
-		if (atomic_read(&vendor_db.status) == NOT_READY &&
+		if (atomic_read(&vendor_db.status) != INITED &&
 			proca_db_is_ready(vendor_db.partition, vendor_db.path)) {
 			load_db(vendor_db.path, &vendor_db);
 		}

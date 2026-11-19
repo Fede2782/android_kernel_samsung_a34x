@@ -33,9 +33,15 @@
 #define MAX_DEV_CMD_SIZE 9UL
 
 extern struct certificates_db proca_test_db;
+
+// error: unused variable 'proca_cert_dev'
+// error: unused variable 'proca_cert_cdev'
+// error: unused variable 'proca_cert_class'
+#ifdef CONFIG_PROCA_CERT_DEVICE
 static dev_t proca_cert_dev;
 static struct cdev proca_cert_cdev;
 static struct class *proca_cert_class;
+#endif
 
 enum {
 	GET_CMD,
@@ -103,7 +109,7 @@ static ssize_t read_certificate(char **return_buffer, size_t *len,
 	return 0;
 }
 
-ssize_t read_all_certificates(char **return_buffer, size_t *len, struct certificates_db *proca_db)
+static ssize_t read_all_certificates(char **return_buffer, size_t *len, struct certificates_db *proca_db)
 {
 	struct certificate_entry *entry = NULL;
 	struct list_head *l = NULL;
@@ -197,6 +203,14 @@ static ssize_t proca_dev_read_cert(struct file *filp, char __user *buf,
 	char *return_buffer = NULL;
 	size_t len = 0;
 
+	/* Validate input size - count must be non-zero and within limits */
+	if (count == 0 || count > MAX_DEV_CMD_SIZE)
+		return -EINVAL;
+
+	/* Ensure buffer is large enough for the longest command (TEST_LIST) */
+	if (count < strlen(cmd[TEST_LIST_CMD]))
+		return -EINVAL;
+
 	/* Need to alloc memory to copy input cmd */
 	cmd_buff = kzalloc(min(MAX_DEV_CMD_SIZE + 1, count), GFP_KERNEL);
 	if (!cmd_buff)
@@ -242,12 +256,17 @@ static ssize_t proca_dev_write_cert(struct file *filp, const char __user *buf,
 	char *cmd_buf = NULL;
 	ssize_t ret = 0;
 
-	if (count >= 0) {
-		cmd_buf = kzalloc(count, GFP_KERNEL);
-		if (!cmd_buf)
-			return -ENOMEM;
-	} else
+	/* Validate input size - count must be non-zero and within limits */
+	if (count == 0 || count > MAX_DEV_CMD_SIZE)
 		return -EINVAL;
+
+	/* Ensure buffer is large enough for "update" command comparison */
+	if (count < strlen(cmd[UPDATE]))
+		return -EINVAL;
+
+	cmd_buf = kzalloc(count, GFP_KERNEL);
+	if (!cmd_buf)
+		return -ENOMEM;
 
 	ret = simple_write_to_buffer(cmd_buf, count, f_pos, buf, count);
 	if (ret <= 0) {
@@ -272,6 +291,8 @@ static const struct file_operations proca_cert_cdev_fops = {
 	.write = proca_dev_write_cert,
 };
 
+// kernel_device_modules-6.18/drivers/proca/proca_src/s_os/proca_certificate_dev.c:288:12: error: no previous prototype for function 'init_proca_cert_device' [-Werror,-Wmissing-prototypes]
+#ifdef CONFIG_PROCA_CERT_DEVICE
 int __init init_proca_cert_device(void)
 {
 	if ((alloc_chrdev_region(&proca_cert_dev, 0, 1, PROCA_CERT_DEV_NAME)) < 0) {
@@ -309,3 +330,4 @@ region_cleanup:
 	unregister_chrdev_region(proca_cert_dev, 1);
 	return -1;
 }
+#endif

@@ -25,6 +25,7 @@
 #include <linux/slab.h>
 #include <linux/sched.h>
 #include <linux/stddef.h>
+#include <linux/dcache.h>
 #ifdef DEFEX_DSMS_ENABLE
 #include <linux/string.h>
 #endif
@@ -32,6 +33,8 @@
 #include <linux/unistd.h>
 #include <linux/version.h>
 #include <linux/vmalloc.h>
+#include <linux/namei.h>
+#include <linux/fs_struct.h>
 #include "include/defex_caches.h"
 #include "include/defex_catch_list.h"
 #include "include/defex_config.h"
@@ -70,6 +73,7 @@ __visible_for_testing struct task_struct *get_parent_task(const struct task_stru
 #	define SAFEPLACE_VIOLATION "DFX2"
 #	define INTEGRITY_VIOLATION "DFX3"
 #	define IMMUTABLE_VIOLATION "DFX4"
+#	define LINK_VIOLATION "DFX5"
 #	define MESSAGE_BUFFER_SIZE 200
 #	define STORED_CREDS_SIZE 100
 
@@ -153,16 +157,46 @@ __visible_for_testing long kill_process_group(int tgid)
 	return 0;
 }
 
+static int check_path_is_system(const char *path)
+{
+	int i;
+	static const int path_size_list[] = { 8, 9, 6, 12, 20 };
+	static const char * const path_list[] = {
+		"/system/",
+		"/product/",
+		"/apex/",
+		"/system_ext/",
+		"/postinstall/system/"
+	};
+
+	if (!path)
+		return 0;
+
+	for (i = 0; i < ARRAY_SIZE(path_list); i++) {
+		if (!strncmp(path_list[i], path, path_size_list[i]))
+			return 1;
+	}
+	return 0;
+}
+
 __visible_for_testing int task_defex_is_secured(struct defex_context *dc)
 {
 	struct file *exe_file = get_dc_process_file(dc);
 	char *proc_name = get_dc_process_name(dc);
-	int is_secured = 0;
+	int rules_iter, rules_max, is_system;
 
 	if (!get_dc_process_dpath(dc))
-		return is_secured;
-	is_secured = !rules_lookup(proc_name, feature_ped_exception, exe_file, NULL, 0);
-	return is_secured;
+		return 0;
+
+	is_system = check_path_is_system(proc_name);
+
+	FOR_EACH_RULES(rules_iter, rules_max, is_system) {
+		if (rules_lookup(proc_name, feature_ped_exception,
+				 exe_file, NULL, 0, is_system))
+			return 0;
+	}
+
+	return 1;
 }
 
 __visible_for_testing int at_same_group(unsigned int uid1, unsigned int uid2)
@@ -398,12 +432,21 @@ __visible_for_testing int task_defex_integrity(struct defex_context *dc)
 	int ret = DEFEX_ALLOW, is_violation = 0;
 	char *proc_file, *new_file;
 	struct task_struct *p = dc->task;
+	int rules_iter, rules_max, is_system;
 
 	if (!get_dc_target_dpath(dc))
 		goto out;
 
 	new_file = get_dc_target_name(dc);
-	is_violation = rules_lookup(new_file, feature_integrity_check, dc->target_file, NULL, 0);
+	is_system = check_path_is_system(new_file);
+
+	FOR_EACH_RULES(rules_iter, rules_max, is_system) {
+		is_violation = rules_lookup(new_file, feature_integrity_check,
+					    dc->target_file, NULL, 0,
+					    is_system);
+		if (is_violation)
+			break;
+	}
 
 	if (is_violation == DEFEX_INTEGRITY_FAIL) {
 		ret = -DEFEX_DENY;
@@ -443,9 +486,10 @@ static int check_integrity(struct defex_context *dc, struct task_struct *p,
 /* Safeplace feature decision function */
 __visible_for_testing int task_defex_safeplace(struct defex_context *dc)
 {
-	int ret = DEFEX_ALLOW, is_violation = 0;
+	int ret = DEFEX_ALLOW, is_violation = 1;
 	char *proc_file, *new_file;
 	struct task_struct *p = dc->task;
+	int rules_iter, rules_max, is_system;
 
 	if (!CHECK_ROOT_CREDS(dc->cred))
 		goto out;
@@ -454,7 +498,15 @@ __visible_for_testing int task_defex_safeplace(struct defex_context *dc)
 		goto out;
 
 	new_file = get_dc_target_name(dc);
-	is_violation = !rules_lookup(new_file, feature_safeplace_path, dc->target_file, NULL, 0);
+	is_system = check_path_is_system(new_file);
+
+	FOR_EACH_RULES(rules_iter, rules_max, is_system) {
+		if (rules_lookup(new_file, feature_safeplace_path,
+				 dc->target_file, NULL, 0, is_system)) {
+			is_violation = 0;
+			break;
+		}
+	}
 
 	if (is_violation) {
 		ret = -DEFEX_DENY;
@@ -564,31 +616,426 @@ static int check_trusted_map(struct defex_context *dc, struct task_struct *p,
 #define check_trusted_map(...) DEFEX_ALLOW
 #endif /* DEFEX_TRUSTED_MAP_ENABLE */
 
+#ifdef DEFEX_LINK_PROTECTION_ENABLE
+
+__visible_for_testing int has_trailing(const char *s)
+{
+	size_t len, i;
+	if (!s)
+		return 0;
+	len = strlen(s);
+	if (len && s[len -1] == '/')
+		return 1;
+	i = len;
+	while (i && s[i-1] != '/')
+		i--;
+	if (!strcmp(s + i, ".") || !strcmp(s + i, ".."))
+		return 1;
+
+	return 0;
+}
+
+__visible_for_testing char *normalize_path_name(const char *base, const char *name)
+{
+	char *dup = NULL, *joined = NULL, *out = NULL;
+	char **stack = NULL;
+	size_t stack_sz = 0, stack_cap = 8, total_len = 0;
+	size_t in_len, base_len, joined_len, i;
+	int is_dir = has_trailing(name);
+	char *s, *tok, *tmp;
+	int pos = 0, len;
+
+	if (!name || *name == '\0')
+		return NULL;
+
+	// if name is absolute, ignore base
+	if (*name == '/') {
+		dup = kstrdup(name, GFP_KERNEL);
+		if (!dup)
+			return NULL;
+	} else {
+		// name is relative => base must be absolute
+		if (!base || *base != '/')
+			return NULL;
+		
+		in_len = strlen(name);
+		base_len = strlen(base);
+
+		joined_len = base_len + (base_len && base[base_len - 1] == '/' ? 0 : 1) + in_len + 1;
+		joined = kmalloc(joined_len, GFP_KERNEL);
+		
+		if (!joined)
+			return NULL;
+
+		dup = joined;
+		memcpy(dup, base, base_len);
+		dup += base_len;
+		if (!(base_len && base[base_len - 1] == '/'))
+			*dup++ = '/';
+		
+		memcpy(dup, name, in_len);
+		dup += in_len;
+		*dup = '\0';
+		dup = joined;
+	}
+
+	stack = kmalloc_array(stack_cap, sizeof(char *), GFP_KERNEL);
+	if(!stack)
+		goto clean;
+	
+	s = dup;
+	// Skip leading slash
+	while (s && *s == '/') s++;
+
+	while(*s) {
+		tok = s;
+		while (*s && *s != '/') s++;
+		if (*s) *s++ = '\0'; // terminate current token
+
+		// handle '.' and '..'
+		if (tok[0] == '.') {
+			if (tok[1] == '\0') {
+				while(*s == '/')
+					s++;
+				continue;
+			}
+
+			if (tok[1] == '.' && tok[2] == '\0') { 
+				if (stack_sz > 0)
+					stack_sz--;
+				while(*s == '/')
+					s++;
+				continue;
+			}
+		}
+
+		if (stack_sz == stack_cap) {
+			size_t new_cap = stack_cap ? stack_cap * 2 : 8;
+			char **tmp = krealloc(stack, sizeof(char *) * new_cap, GFP_KERNEL);
+			if (!tmp)
+				goto clean;
+
+			stack = tmp;
+			stack_cap = new_cap;
+		}
+		stack[stack_sz++] = tok;
+
+		while(*s == '/')
+			s++;
+	}
+
+	if (stack_sz == 0) {
+		out = kstrdup("/", GFP_KERNEL);
+		if(!out)
+			goto clean;
+	}else {
+		total_len = 0;
+		for (i = 0; i < stack_sz; ++i) total_len += 1 + strlen(stack[i]);
+
+		if (is_dir) total_len += 1;
+
+		if (total_len > PATH_MAX)
+			goto clean;
+
+		out = kmalloc(total_len + 1, GFP_KERNEL);
+		if (!out) 
+			goto clean;
+
+		tmp = out;
+
+		for (i = 0; i < stack_sz; ++i) {
+			tmp[pos++] = '/';
+			len = strlen(stack[i]);
+			memcpy(tmp + pos, stack[i], len);
+			pos += len;
+		}
+
+		if (is_dir && tmp[pos-1] != '/')
+			tmp[pos++] = '/';
+		tmp[pos] = '\0';
+	}
+
+clean:
+	kfree(stack);
+	kfree(dup);
+	return out;
+}
+
+__visible_for_testing struct path *defex_get_root_path(struct defex_context *dc, const char *file_name)
+{
+	struct path *root;
+
+	if (!file_name)
+		return NULL;
+
+	root = kmalloc(sizeof(struct path), GFP_KERNEL);
+	if (!root)
+		return NULL;
+
+	dc->root_path = root;
+	dc->root_grabbed = 1;
+	if (*file_name == '/' && !(dc->open_flags & LOOKUP_IN_ROOT)) {
+		get_fs_root(current->fs, root);
+		return root;
+	}
+
+	if (dc->dfd == AT_FDCWD) {
+		get_fs_pwd(current->fs, root);
+	} else {
+		struct fd f = fdget_raw(dc->dfd);
+#if KERNEL_VER_LESS(6,12,0)
+		if (!f.file)
+#else
+		if (!fd_file(f))
+#endif
+			return NULL;
+
+#if KERNEL_VER_LESS(6,12,0)
+		*root = f.file->f_path;
+#else
+		*root = fd_file(f)->f_path;
+#endif
+		path_get(root);
+		fdput(f);
+	}
+
+	return root;
+}
+
+/* Helper function to allocate buffer and get path 
+   Caller must free the buffer
+*/
+static char *get_fname_from_path(const struct path *path, char **buffer)
+{
+	*buffer = (char *)__get_free_page(GFP_KERNEL | GFP_NOWAIT);
+	if (!*buffer)
+		return NULL;
+
+	return d_path(path, *buffer, PAGE_SIZE);
+}
+
+static char *get_symlink_target_name(struct defex_context *dc, const char *file_name)
+{
+	if (!dc->root_path)
+		return NULL;
+
+	if (*file_name == '/') {
+		dc->normalized_name = normalize_path_name(NULL, file_name);
+		return dc->normalized_name;
+	}
+
+	dc->root_name = get_fname_from_path(dc->root_path, &dc->root_name_buff);
+	if (!dc->root_name)
+		return NULL;
+
+	dc->normalized_name = normalize_path_name(dc->root_name, file_name);
+	return dc->normalized_name;
+}
+
+static char *get_openat_target_name(struct defex_context *dc, const char *file_name)
+{
+	if (*file_name == '/') {
+		dc->normalized_name = normalize_path_name(NULL, file_name);
+		return dc->normalized_name;
+	}
+
+	if (!defex_get_root_path(dc, file_name))
+		return NULL;
+
+	dc->root_name = get_fname_from_path(dc->root_path, &dc->root_name_buff);
+	if (!dc->root_name)
+		return NULL;
+
+	dc->normalized_name = normalize_path_name(dc->root_name, file_name);
+	return dc->normalized_name;
+}
+
+static char *get_target_name(struct defex_context *dc)
+{
+	dc->target_name = get_fname_from_path(dc->target_dpath, &dc->target_name_buff);
+	if (!dc->target_name)
+		return NULL;
+
+	return dc->target_name;
+}
+
+__visible_for_testing char *get_dc_link_name(struct defex_context *dc, const char *file_name)
+{
+	if (dc->syscall_no == __DEFEX_symlinkat)
+		return get_symlink_target_name(dc, file_name);
+
+	if (!dc->target_dpath && dc->syscall_no == __DEFEX_openat)
+		return get_openat_target_name(dc, file_name);
+
+	if (dc->target_dpath)
+		return get_target_name(dc);
+
+	return NULL;
+}
+
+__visible_for_testing int task_defex_link_lookup(struct defex_context *dc, const char *file_name)
+{
+	int ret = DEFEX_ALLOW;
+	int offset_part1, is_violation = 0, saw_violation = 0;
+	struct file *proc_file;
+	char *proc_name = NULL, *target_name = NULL;
+	struct task_struct *p = dc->task;
+	struct d_tree_item found_item;
+	int rules_iter, rules_max, is_system;
+
+	if (!get_dc_process_dpath(dc))
+		return ret;
+
+	if (!(target_name = get_dc_link_name(dc, file_name)))
+		return ret;
+
+	proc_file = get_dc_process_file(dc);
+	proc_name = get_dc_process_name(dc);
+	is_system = check_path_is_system(target_name);
+
+	FOR_EACH_RULES(rules_iter, rules_max, is_system) {
+		is_violation = rules_lookup(target_name, feature_immutable_link, NULL,
+						&found_item, 0, is_system);
+
+		if (!is_violation || is_violation == 1)
+			continue;
+
+		is_violation = !rules_lookup(proc_name, feature_link_src_exception,
+						proc_file, &found_item, 0, is_system);
+		if (!is_violation) {
+			saw_violation = 0;
+			break;
+		}
+
+		offset_part1 = rules_lookup(proc_name, feature_link_protection, proc_file,
+						&found_item, 0, is_system);
+
+		if (!offset_part1) {
+			saw_violation = 1;
+			continue;
+		}
+
+		is_violation = !rules_lookup(target_name, feature_link_protection, NULL,
+						&found_item, offset_part1,
+						is_system);
+		if (!is_violation) {
+			saw_violation = 0;
+			break;
+		}
+
+		saw_violation = 1;
+	}
+
+	if (saw_violation) {
+		if (defex_get_features() & FEATURE_LINK_PROTECTION_ENFORCE)
+			ret = -DEFEX_DENY;
+
+		defex_log_crit("%slink protection violation [task=%s (%s), access to :%s]",
+			(dc->syscall_no == __DEFEX_openat) ? "Immutable " : "",
+			p->comm, proc_name, target_name);
+#ifdef DEFEX_DSMS_ENABLE
+		defex_report_violation(LINK_VIOLATION, 0, dc, 0, 0, 0, 0);
+#endif /* DEFEX_DSMS_ENABLE */
+	}
+
+	return ret;
+}
+
+int task_defex_link_protection(struct task_struct *p, int syscall, struct path *target_path, int dfd, const char *file_name, unsigned int open_flags)
+{
+	int ret = DEFEX_ALLOW;
+
+	struct defex_context dc;
+	const struct local_syscall_struct *item;
+
+	if (is_boot_state_unlocked())
+		return ret;
+
+	if (!p || p->pid == 1 || !p->mm || !is_task_used(p))
+		return ret;
+
+#if (KERNEL_VER_LESS(5, 14, 0))
+	if ((p->state & (__TASK_STOPPED | TASK_DEAD))
+		|| (p->exit_state & (EXIT_ZOMBIE | EXIT_DEAD)))
+#else
+	if ((p->__state & (__TASK_STOPPED | TASK_DEAD))
+		|| (p->exit_state & (EXIT_ZOMBIE | EXIT_DEAD)))
+#endif
+		return ret;
+
+	if (syscall < 0) {
+		item = get_local_syscall(-syscall);
+		if (!item) {
+			return ret;
+		}
+		syscall = item->local_syscall;
+	}
+
+	if (syscall != __DEFEX_openat && syscall != __DEFEX_symlinkat && syscall != __DEFEX_linkat)
+		return ret;
+
+	get_task_struct(p);
+	if (!init_defex_link_context(&dc, p, syscall, target_path, dfd, file_name, open_flags)) {
+		ret =  DEFEX_ALLOW;
+		goto exit;
+	}
+
+	ret = task_defex_link_lookup(&dc, file_name);
+exit:
+	release_defex_context(&dc);
+	put_task_struct(p);
+	return ret;
+}
+#else
+int task_defex_link_protection(struct task_struct *p, int syscall, struct path *target_path, int dfd, const char *file_name, unsigned int open_flags)
+{
+	return DEFEX_ALLOW;
+}
+#endif //DEFEX_LINK_PROTECTION_ENABLE
+
 #ifdef DEFEX_IMMUTABLE_ENABLE
 
 /* Immutable feature decision function */
-__visible_for_testing int task_defex_src_exception(struct defex_context *dc)
+__visible_for_testing int task_defex_src_exception(struct defex_context *dc, int attribute)
 {
 	struct file *proc_file;
 	char *target_name, *proc_name = get_dc_process_name(dc);
-	int allow = 0;
+	int allow = 0 , standalone_allow = 0, iter_allow;
 	struct d_tree_item found_item;
+	int rules_iter, rules_max, is_system;
 
 	if (!get_dc_process_dpath(dc))
 		return 1;
 
 	proc_file = get_dc_process_file(dc);
-	allow = rules_lookup(proc_name, feature_immutable_src_exception, proc_file,
-		&found_item, 0);
+	is_system = check_path_is_system(proc_name);
 
-	if (allow && (found_item.features & d_tree_item_linked) &&
-			(found_item.features & feature_is_file) &&
-			(found_item.linked_features & feature_immutable_src_exception)) {
-		target_name = get_dc_target_name(dc);
-		allow = rules_lookup(target_name, feature_immutable_dst_exception,
-			dc->target_file, NULL, allow);
+	FOR_EACH_RULES(rules_iter, rules_max, is_system) {
+		iter_allow = rules_lookup(proc_name, attribute,
+					  proc_file, &found_item, 0, is_system);
+		if (!iter_allow)
+			continue;
+
+		if ((found_item.features & d_tree_item_linked) &&
+		    (found_item.features & feature_is_file) &&
+		    (found_item.linked_features &
+		     (feature_immutable_src_open_exception |
+		      feature_immutable_src_write_exception))) {
+			target_name = get_dc_target_name(dc);
+
+			allow = rules_lookup(target_name,
+					     feature_immutable_dst_exception,
+					     dc->target_file, NULL, iter_allow,
+					     is_system);
+			if (allow)
+				return allow;
+
+			continue;
+		}
+		if (!standalone_allow)
+			standalone_allow = iter_allow;
 	}
-	return allow;
+	return standalone_allow;
 }
 
 /* Immutable feature decision function */
@@ -597,25 +1044,42 @@ __visible_for_testing int task_defex_immutable(struct defex_context *dc, int att
 	int ret = DEFEX_ALLOW, is_violation = 0;
 	char *proc_name, *target_name;
 	struct task_struct *p = dc->task;
+	int main_found = 0, exception_found = 0, exception_kind;
+	int rules_iter, rules_max, is_system;
 
 	if (!get_dc_target_dpath(dc))
 		goto out;
 
 	target_name = get_dc_target_name(dc);
-	is_violation = rules_lookup(target_name, attribute, dc->target_file, NULL, 0);
+	is_system = check_path_is_system(target_name);
 
-	if (is_violation)
-		is_violation = !rules_lookup(target_name, feature_immutable_tgt_exception,
-					    dc->target_file, NULL, 0);
+	FOR_EACH_RULES(rules_iter, rules_max, is_system) {
+		if (!rules_lookup(target_name, attribute, dc->target_file, NULL,
+				  0, is_system))
+			continue;
+
+		main_found = 1;
+
+		if (rules_lookup(target_name, feature_immutable_tgt_exception,
+				 dc->target_file, NULL, 0, is_system)) {
+			exception_found = 1;
+			break;
+		}
+	}
+
+	is_violation = main_found && !exception_found;
 
 	if (is_violation) {
 		if (!get_dc_process_dpath(dc))
 			goto out;
 
 		/* Check the Source exception and self-access */
-		if (attribute == feature_immutable_path_open &&
-				(task_defex_src_exception(dc) ||
-				defex_files_identical(get_dc_process_file(dc), dc->target_file)))
+		exception_kind = (attribute == feature_immutable_path_open) ?
+					 feature_immutable_src_open_exception :
+					 feature_immutable_src_write_exception;
+		if (task_defex_src_exception(dc, exception_kind) ||
+		    defex_files_identical(get_dc_process_file(dc),
+					  dc->target_file))
 			goto out;
 
 		ret = -DEFEX_DENY;
@@ -632,13 +1096,16 @@ out:
 }
 
 /* Immutable feature */
+
+DEFINE_SYSCALL_CHECK(is_immutable_syscall, IMMUTABLE_SYSCALL_LIST)
+
 static int check_immutable(struct defex_context *dc, int feature_flag, int syscall)
 {
 	int attribute = (syscall == __DEFEX_openat) ?
 				feature_immutable_path_open : feature_immutable_path_write;
 
 	if (feature_flag & FEATURE_IMMUTABLE) {
-		if (syscall == __DEFEX_openat || syscall == __DEFEX_write) {
+		if (is_immutable_syscall(syscall)) {
 			if (task_defex_immutable(dc, attribute) == -DEFEX_DENY) {
 				if (!(feature_flag & FEATURE_IMMUTABLE_SOFT))
 					return -DEFEX_DENY;
@@ -651,56 +1118,84 @@ static int check_immutable(struct defex_context *dc, int feature_flag, int sysca
 #define check_immutable(...) DEFEX_ALLOW
 #endif /* DEFEX_IMMUTABLE_ENABLE */
 
+#if defined(DEFEX_IMMUTABLE_ROOT_ENABLE) || defined(DEFEX_IMMUTABLE_ROOT_V2_ENABLE)
+DEFINE_SYSCALL_CHECK(is_immutable_root_syscall, IMMUTABLE_ROOT_SYSCALL_LIST)
+DEFINE_SYSCALL_CHECK(is_immutable_root_write_syscall, IMMUTABLE_ROOT_WRITE_SYSCALL_LIST)
+#endif
+
 #ifdef DEFEX_IMMUTABLE_ROOT_ENABLE
+
+static inline bool path_has_prefix(const char *path, const char *prefix)
+{
+	return !strncmp(path, prefix, strlen(prefix));
+}
 
 /* Immutable root feature decision function */
 __visible_for_testing int task_defex_immutable_root(struct defex_context *dc)
 {
-	int ret = DEFEX_ALLOW, is_handled = 0;
-	int offset_part1, is_violation = 0;
+	int ret = DEFEX_ALLOW;
+	int offset_part1, is_violation = 1;
 	unsigned int attribute;
 	struct file *proc_file;
 	char *proc_name, *target_name;
 	struct task_struct *p = dc->task;
 	struct d_tree_item found_item;
-	static const char data_path_header[6] = "/data/";
+	int rules_iter, rules_max, is_system;
+	bool efs_access;
 
 	if (!get_dc_target_dpath(dc) || !get_dc_process_dpath(dc))
 		goto out;
 
 	target_name = get_dc_target_name(dc);
+	efs_access = path_has_prefix(target_name, "/efs/");
 
 	/* handle feature_immutable_root case */
-	if (CHECK_ROOT_CREDS(dc->cred)
-			&& !strncmp(data_path_header, target_name, sizeof(data_path_header))) {
+	if (CHECK_ROOT_CREDS(dc->cred) &&
+	    (path_has_prefix(target_name, "/data/") || efs_access)) {
 
-		is_handled = 1;
+		/* check only write access to "/efs/" */
+		if (efs_access && !is_immutable_root_write_syscall(dc->syscall_no))
+			goto out;
+
 		attribute = feature_immutable_root;
 		proc_file = get_dc_process_file(dc);
 		proc_name = get_dc_process_name(dc);
+		is_system = check_path_is_system(proc_name);
 
-		/* Check the process file */
-		offset_part1 = rules_lookup(proc_name, attribute, proc_file, &found_item, 0);
-		if (offset_part1 == 1)
-			goto out;
+		FOR_EACH_RULES(rules_iter, rules_max, is_system) {
+			/* Check the process file */
+			offset_part1 = rules_lookup(proc_name, attribute,
+						    proc_file, &found_item, 0,
+						    is_system);
+			if (offset_part1 == 1)
+				goto out;
 
-		/* Check the opening file, generate violation if rule not found */
-		is_violation = !rules_lookup(target_name, attribute, dc->target_file,
-			&found_item, offset_part1);
-	}
+			if (offset_part1 == 0)
+				continue;
 
-	if (is_violation) {
-		/* Check the Source exception and self-access */
-		if (defex_files_identical(get_dc_process_file(dc), dc->target_file))
-			goto out;
+			/* Check the opening file, generate violation if rule not found */
+			if (rules_lookup(target_name, attribute,
+					 dc->target_file, &found_item,
+					 offset_part1, is_system)) {
+				is_violation = 0;
+				break;
+			}
+		}
 
-		ret = -DEFEX_DENY;
-		proc_name = get_dc_process_name(dc);
-		defex_log_crit("Immutable root violation [task=%s (%s), access to:%s]",
-			p->comm, proc_name, target_name);
+		if (is_violation) {
+			/* Check the Source exception and self-access */
+			if (defex_files_identical(get_dc_process_file(dc),
+						  dc->target_file))
+				goto out;
+
+			ret = -DEFEX_DENY;
+
+			defex_log_crit(	"Immutable root violation [task=%s (%s), access to:%s]",
+					p->comm, proc_name, target_name);
 #ifdef DEFEX_DSMS_ENABLE
 		defex_report_violation(IMMUTABLE_VIOLATION, 0, dc, 0, 0, 0, 11);
 #endif /* DEFEX_DSMS_ENABLE */
+		}
 	}
 out:
 	return ret;
@@ -710,7 +1205,7 @@ out:
 static int check_immutable_root(struct defex_context *dc, int feature_flag, int syscall)
 {
 	if (feature_flag & FEATURE_IMMUTABLE_ROOT) {
-		if (syscall == __DEFEX_openat) {
+		if (is_immutable_root_syscall(syscall)) {
 			if (task_defex_immutable_root(dc) == -DEFEX_DENY) {
 				if (!(feature_flag & FEATURE_IMMUTABLE_ROOT_SOFT))
 					return -DEFEX_DENY;
@@ -797,14 +1292,15 @@ __visible_for_testing int get_dc_package_name(char *full_package_name)
 /* Immutable root v2 feature decision function */
 __visible_for_testing int task_defex_immutable_root_v2(struct defex_context *dc)
 {
-	int ret = DEFEX_ALLOW, is_handled = 0;
-	int offset_part1, is_violation = 0;
+	int ret = DEFEX_ALLOW;
+	int offset_part1, is_violation = 1;
 	unsigned int attribute;
 	struct file *proc_file;
 	char *proc_name, *target_name, *pkg_name = NULL;
 	struct task_struct *p = dc->task;
 	struct d_tree_item found_item;
 	static const char data_path_header[15] = "/data/sec_pass/";
+	int rules_iter, rules_max, is_system;
 
 	if (!get_dc_target_dpath(dc) || !get_dc_process_dpath(dc))
 		goto out;
@@ -813,7 +1309,6 @@ __visible_for_testing int task_defex_immutable_root_v2(struct defex_context *dc)
 
 	if (!CHECK_ROOT_CREDS(dc->cred)
 			&& !strncmp(data_path_header, target_name, sizeof(data_path_header))) {
-		is_handled = 1;
 		attribute = feature_immutable_root_v2;
 		proc_file = get_dc_process_file(dc);
 		proc_name = get_dc_process_name(dc);
@@ -824,36 +1319,52 @@ __visible_for_testing int task_defex_immutable_root_v2(struct defex_context *dc)
 				defex_log_crit("%s: Failed to get package name\n", __func__);
 		}
 		proc_name = pkg_name ? pkg_name : proc_name;
-		/* Check the process file */
-		offset_part1 = rules_lookup(proc_name, attribute, proc_file, &found_item, 0);
+		is_system = check_path_is_system(proc_name);
 
-		if (offset_part1 == 1)
-			goto out;
+		FOR_EACH_RULES(rules_iter, rules_max, is_system) {
+			/* Check the process file */
+			offset_part1 = rules_lookup(proc_name, attribute,
+						    proc_file, &found_item, 0,
+						    is_system);
+			if (offset_part1 == 1)
+				goto out;
 
-		/* Check the opening file, generate violation if rule not found */
-		is_violation = !rules_lookup(target_name, attribute, dc->target_file,
-			&found_item, offset_part1);
-	}
+			if (offset_part1 == 0)
+				continue;
 
-	if (is_violation) {
-		/* Check the Source exception and self-access */
-		if (defex_files_identical(get_dc_process_file(dc), dc->target_file))
-			goto out;
+			/* Check the opening file, generate violation if rule not found */
+			if (rules_lookup(target_name, attribute,
+					 dc->target_file, &found_item,
+					 offset_part1, is_system)) {
+				is_violation = 0;
+				break;
+			}
+		}
 
-		ret = -DEFEX_DENY;
-		defex_log_crit("Immutable root v2 violation [task=%s (%s), access to:%s]",
-			p->comm, proc_name, target_name);
+		if (is_violation) {
+			/* Check the Source exception and self-access */
+			if (defex_files_identical(get_dc_process_file(dc),
+						  dc->target_file))
+				goto out;
+
+			ret = -DEFEX_DENY;
+			defex_log_crit(
+				"Immutable root v2 violation [task=%s (%s), access to:%s]",
+				p->comm, proc_name, target_name);
+		}
 	}
 out:
 	kfree(pkg_name);
 	return ret;
 }
 
+DEFINE_SYSCALL_CHECK(is_immutable_root_v2_syscall, IMMUTABLE_ROOT_V2_SYSCALL_LIST)
+
 /* Immutable root feature */
 static int check_immutable_root_v2(struct defex_context *dc, int feature_flag, int syscall)
 {
 	if (feature_flag & FEATURE_IMMUTABLE_ROOT_V2) {
-		if (syscall == __DEFEX_openat) {
+		if (is_immutable_root_v2_syscall(syscall)) {
 			if (task_defex_immutable_root_v2(dc) == -DEFEX_DENY) {
 				if (!(feature_flag & FEATURE_IMMUTABLE_ROOT_V2_SOFT))
 					return -DEFEX_DENY;
@@ -969,9 +1480,10 @@ int task_defex_zero_creds(struct task_struct *tsk)
 int task_defex_user_exec(const char *new_file)
 {
 #ifdef DEFEX_UMH_RESTRICTION_ENABLE
-	int res = DEFEX_ALLOW, is_violation;
+	int res = DEFEX_ALLOW, is_violation = 1;
 	struct file *fp = NULL;
 	static unsigned int rules_load_cnt;
+	int rules_iter, rules_max, is_system;
 
 	if (is_boot_state_unlocked())
 		return DEFEX_ALLOW;
@@ -992,8 +1504,17 @@ int task_defex_user_exec(const char *new_file)
 	} else {
 		filp_close(fp, NULL);
 	}
+	
+	is_system = check_path_is_system(new_file);
 
-	is_violation = !rules_lookup(new_file, feature_umhbin_path, NULL, NULL, 0);
+	FOR_EACH_RULES(rules_iter, rules_max, is_system) {
+		if (rules_lookup(new_file, feature_umhbin_path, NULL, NULL, 0,
+				 is_system)) {
+			is_violation = 0;
+			break;
+		}
+	}
+
 	if (is_violation) {
 		defex_log_warn("UMH Exec Denied: %s", new_file);
 		res = DEFEX_DENY;

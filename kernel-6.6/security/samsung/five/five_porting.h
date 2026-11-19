@@ -107,16 +107,6 @@ static const struct lsm_id *five_lsmid = &struct_five_lsmid;
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 9, 0)
 #include <linux/fs.h>
 
-static inline int __vfs_removexattr(struct dentry *dentry, const char *name)
-{
-	struct inode *inode = d_inode(dentry);
-
-	if (!inode->i_op->removexattr)
-		return -EOPNOTSUPP;
-
-	return inode->i_op->removexattr(dentry, name);
-}
-
 static inline ssize_t __vfs_getxattr(struct dentry *dentry, struct inode *inode,
 				     const char *name, void *value, size_t size)
 {
@@ -162,36 +152,6 @@ static inline ssize_t __vfs_getxattr(struct dentry *dentry, struct inode *inode,
 #define do_blkdev_put(bdev, mode) bdev_fput(bdev)
 #define do_blkdev_get_by_dev(dev, mode, holder) \
 	bdev_file_open_by_dev(dev, mode, holder, NULL)
-#endif
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 5, 0)
-#define do_ahash_request_set_callback(req, tfm, ahash, res) \
-	ahash_request_set_callback(req, tfm, ahash, res)
-#else
-#define do_ahash_request_set_callback(req, tfm, ahash, res) \
-	ahash_request_set_callback(req, tfm, (void *)ahash, res)
-#endif
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
-#define vfs_getxattr_alloc(dentry, name, xattr_value, size, flags) \
-	vfs_getxattr_alloc(&nop_mnt_idmap, dentry, name, xattr_value, \
-			   size, flags)
-#define __vfs_setxattr_noperm(dentry, name, value, size, flags) \
-	__vfs_setxattr_noperm(&nop_mnt_idmap, dentry, name, value, size, flags)
-#define __vfs_removexattr(dentry, name) \
-		__vfs_removexattr(&nop_mnt_idmap, dentry, name)
-#define __vfs_setxattr(dentry, inode, name, value, size, flags) \
-	__vfs_setxattr(&nop_mnt_idmap, dentry, inode, name, value, size, flags)
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
-#define vfs_getxattr_alloc(dentry, name, xattr_value, size, flags) \
-	vfs_getxattr_alloc(&init_user_ns, dentry, name, xattr_value, \
-			   size, flags)
-#define __vfs_setxattr_noperm(dentry, name, value, size, flags) \
-	__vfs_setxattr_noperm(&init_user_ns, dentry, name, value, size, flags)
-#define __vfs_removexattr(dentry, name) \
-		__vfs_removexattr(&init_user_ns, dentry, name)
-#define __vfs_setxattr(dentry, inode, name, value, size, flags) \
-	__vfs_setxattr(&init_user_ns, dentry, inode, name, value, size, flags)
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 4, 0)
@@ -357,14 +317,13 @@ struct loop_device {
 #endif
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0)
-struct integrity_label;
 enum five_file_integrity {
 	FIVE_FILE_UNKNOWN,
 	FIVE_FILE_FAIL,
-	FIVE_FILE_RSA,
+	FIVE_FILE_RSA,  // deprecated
 	FIVE_FILE_DMVERITY,
 	FIVE_FILE_FSVERITY,
-	FIVE_FILE_HMAC
+	FIVE_FILE_HMAC  // deprecated
 };
 
 #define FIVE_DMVERITY_PROTECTED	0x00040000
@@ -374,4 +333,11 @@ enum five_file_integrity {
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)
 #define dm_table_get_num_targets(t) t->num_targets
 #endif
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+#define VFS_NS "ANDROID_GKI_VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver"
+#else
+#define VFS_NS VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver
+#endif
+
 #endif /* __LINUX_FIVE_PORTING_H */

@@ -22,30 +22,24 @@
 #include <linux/file.h>
 #include <linux/fs.h>
 #include <linux/magic.h>
-#include <crypto/hash_info.h>
 
+#if IS_BUILTIN(CONFIG_FIVE)
 #include <linux/task_integrity.h>
+#else
+#include "task_integrity.h"
+#endif
+
 #include "five.h"
 #include "five_audit.h"
 #include "five_hooks.h"
-#include "five_tee_api.h"
 #include "five_porting.h"
 #include "five_cache.h"
 #include "five_dmverity.h"
 #include "five_log.h"
+#if IS_BUILTIN(CONFIG_FIVE)
 #include "five_iint.h"
-
-int five_read_xattr(struct dentry *dentry, char **xattr_value)
-{
-	ssize_t ret;
-
-	ret = vfs_getxattr_alloc(dentry, XATTR_NAME_FIVE, xattr_value,
-			0, GFP_NOFS);
-	if (ret < 0)
-		ret = 0;
-
-	return ret;
-}
+#endif
+#include "five_vfs.h"
 
 static bool bad_fs(struct inode *inode)
 {
@@ -75,8 +69,7 @@ static bool five_is_fsverity_protected(const struct inode *inode)
  */
 int five_appraise_measurement(struct task_struct *task, int func,
 			      struct five_iint_cache *iint,
-			      struct file *file,
-			      struct five_cert *cert)
+			      struct file *file)
 {
 	enum task_integrity_reset_cause cause = CAUSE_UNKNOWN;
 	struct dentry *dentry = NULL;
@@ -118,96 +111,26 @@ out:
 	return rc;
 }
 
-static void five_reset_appraise_flags(struct dentry *dentry)
-{
-	struct inode *inode = d_backing_inode(dentry);
-	struct five_iint_cache *iint;
-
-	if (!S_ISREG(inode->i_mode))
-		return;
-
-	iint = five_iint_find(inode);
-	if (iint)
-		five_set_cache_status(iint, FIVE_FILE_UNKNOWN);
-}
-
 /**
- * five_inode_post_setattr - reflect file metadata changes
- * @dentry: pointer to the affected dentry
- *
- * Changes to a dentry's metadata might result in needing to appraise.
- *
- * This function is called from notify_change(), which expects the caller
- * to lock the inode's i_mutex.
+ * five_inode_post_setattr, five_inode_setxattr, five_inode_removexattr
+ * are dummy functions left to avoid changes in files
+ * kernel/6.12/src/security/security.c and kernel/6.12/src/fs/attr.c
+ * which are individual for every platform.
  */
 void five_inode_post_setattr(struct task_struct *task, struct dentry *dentry)
 {
-	five_reset_appraise_flags(dentry);
-}
-
-/*
- * five_protect_xattr - protect 'security.five'
- *
- * Ensure that not just anyone can modify or remove 'security.five'.
- */
-static int five_protect_xattr(struct dentry *dentry, const char *xattr_name,
-			     const void *xattr_value, size_t xattr_value_len)
-{
-	if (strcmp(xattr_name, XATTR_NAME_FIVE) == 0) {
-		if (!capable(CAP_SYS_ADMIN))
-			return -EPERM;
-		return 1;
-	}
-	return 0;
+	return;
 }
 
 int five_inode_setxattr(struct dentry *dentry, const char *xattr_name,
 			const void *xattr_value, size_t xattr_value_len)
 {
-	int result = five_protect_xattr(dentry, xattr_name, xattr_value,
-				   xattr_value_len);
-
-	if (result == 1 && xattr_value_len == 0) {
-		five_reset_appraise_flags(dentry);
-		return 0;
-	}
-
-	if (result == 1) {
-		bool digsig;
-		struct five_cert_header *header;
-		struct five_cert cert = { {0} };
-
-		result = five_cert_fillout(&cert, xattr_value, xattr_value_len);
-		if (result)
-			return result;
-
-		header = (struct five_cert_header *)cert.body.header->value;
-
-		if (!xattr_value_len || !header ||
-				(header->signature_type >= FIVE_XATTR_END))
-			return -EINVAL;
-
-		digsig = (header->signature_type == FIVE_XATTR_DIGSIG);
-		if (!digsig)
-			return -EPERM;
-
-		five_reset_appraise_flags(dentry);
-		result = 0;
-	}
-
-	return result;
+	return 0;
 }
 
 int five_inode_removexattr(struct dentry *dentry, const char *xattr_name)
 {
-	int result;
-
-	result = five_protect_xattr(dentry, xattr_name, NULL, 0);
-	if (result == 1) {
-		five_reset_appraise_flags(dentry);
-		result = 0;
-	}
-	return result;
+	return 0;
 }
 
 /* Called from do_fcntl */

@@ -75,11 +75,6 @@ static void proca_hook_file_processed(struct task_struct *task,
 				struct file *file, void *xattr,
 				size_t xattr_size, int result);
 
-static void proca_hook_file_signed(struct task_struct *task,
-				enum task_integrity_value tint_value,
-				struct file *file, void *xattr,
-				size_t xattr_size, int result);
-
 static void proca_hook_file_skipped(struct task_struct *task,
 				enum task_integrity_value tint_value,
 				struct file *file);
@@ -87,7 +82,6 @@ static void proca_hook_file_skipped(struct task_struct *task,
 static struct five_hook_list five_ops[] = {
 	FIVE_HOOK_INIT(task_forked, proca_hook_task_forked),
 	FIVE_HOOK_INIT(file_processed, proca_hook_file_processed),
-	FIVE_HOOK_INIT(file_signed, proca_hook_file_signed),
 	FIVE_HOOK_INIT(file_skipped, proca_hook_file_skipped),
 };
 

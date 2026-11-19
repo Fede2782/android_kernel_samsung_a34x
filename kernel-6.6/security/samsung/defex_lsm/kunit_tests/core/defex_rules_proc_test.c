@@ -31,7 +31,7 @@ extern int lookup_tree(const char *file_path,
 					unsigned int attribute,
 					struct file *f,
 					struct d_tree_item *found_item,
-					int linked_offset);
+					int linked_offset, int is_system);
 extern struct d_tree *get_rules_ptr(int is_system);
 #ifdef DEFEX_RAMDISK_ENABLE
 #ifdef DEFEX_GKI
@@ -88,7 +88,8 @@ int get_first_feature(int feature_type)
 	TEST_FEATURE(feature_safeplace_status);
 	TEST_FEATURE(feature_immutable_path_open);
 	TEST_FEATURE(feature_immutable_path_write);
-	TEST_FEATURE(feature_immutable_src_exception);
+	TEST_FEATURE(feature_immutable_src_open_exception);
+	TEST_FEATURE(feature_immutable_src_write_exception);
 	TEST_FEATURE(feature_immutable_status);
 	TEST_FEATURE(feature_umhbin_path);
 
@@ -243,9 +244,9 @@ static void rules_lookup_test(struct kunit *test)
 	}
 
 	if (check_system_mount() == 1)
-		KUNIT_EXPECT_EQ(test, 0, rules_lookup(SYSTEM_ROOT, 0, NULL, NULL, 0));
+		KUNIT_EXPECT_EQ(test, 0, rules_lookup(SYSTEM_ROOT, 0, NULL, NULL, 0, 1));
 	else
-		KUNIT_EXPECT_EQ(test, 0, rules_lookup(NULL, 0, NULL, NULL, 0));
+		KUNIT_EXPECT_EQ(test, 0, rules_lookup(NULL, 0, NULL, NULL, 0, 1));
 #else
 	/* Not able to build without packed rules --- Nothing to test for now. */
 #endif /* DEFEX_USE_PACKED_RULES && DEFEX_RAMDISK_ENABLE */
@@ -266,8 +267,8 @@ static void lookup_tree_test(struct kunit *test)
 	}
 
 	/* T1: file_path = NULL or file_path[0] != '/' */
-	KUNIT_EXPECT_EQ(test, 0, lookup_tree(NULL, 0, NULL, NULL, 0));
-	KUNIT_EXPECT_EQ(test, 0, lookup_tree(NOT_A_PATH, 0, NULL, NULL, 0));
+	KUNIT_EXPECT_EQ(test, 0, lookup_tree(NULL, 0, NULL, NULL, 0, 1));
+	KUNIT_EXPECT_EQ(test, 0, lookup_tree(NOT_A_PATH, 0, NULL, NULL, 0 , 1));
 
 	if (strlen(first_file) > 0 && strlen(second_file) > 0) {
 		/* Policy lookup fond examples. */
@@ -282,12 +283,12 @@ static void lookup_tree_test(struct kunit *test)
 
 		/* T2: file with attribute other than feature_is_file */
 		KUNIT_EXPECT_EQ(test, 1,
-			(lookup_tree(second_file, second_file_attr, file_one, NULL, 0)
+			(lookup_tree(second_file, second_file_attr, file_one, NULL, 0, 1)
 				> DEFEX_INTEGRITY_FAIL) ? 1 : 0);
 
 		/* T3: file with different contents and without check integrity flag */
 		KUNIT_EXPECT_EQ(test, 1,
-			(lookup_tree(second_file, second_file_attr, file_two, NULL, 0)
+			(lookup_tree(second_file, second_file_attr, file_two, NULL, 0, 1)
 				> DEFEX_INTEGRITY_FAIL) ? 1 : 0);
 
 		filp_close(file_one, 0);
@@ -295,19 +296,19 @@ static void lookup_tree_test(struct kunit *test)
 	}
 test_four:
 	/* T4: Root path -> Does not look into the tree. */
-	KUNIT_EXPECT_EQ(test, 0, lookup_tree(ROOT_PATH, 0, NULL, NULL, 0));
+	KUNIT_EXPECT_EQ(test, 0, lookup_tree(ROOT_PATH, 0, NULL, NULL, 0, 1));
 
 	if (strlen(existing_directory_path_open) > 0) {
 		/* T5: Path with feature_immutable_path_open */
 		KUNIT_EXPECT_EQ(test, 0,
 			lookup_tree(existing_directory_path_open, feature_immutable_path_open,
-				NULL, NULL, 0));
+				NULL, NULL, 0, 1));
 
 		/* T6: with other separator */
 		existing_directory_path_open[strlen(existing_directory_path_open)] = '/';
 		KUNIT_EXPECT_EQ(test, 0,
 			lookup_tree(existing_directory_path_open, feature_immutable_path_open,
-				NULL, NULL, 0));
+				NULL, NULL, 0, 1));
 		existing_directory_path_open[strlen(existing_directory_path_open) - 1] = '\0';
 	}
 
@@ -315,19 +316,19 @@ test_four:
 		/* T7: Path with feature_immutable_path_write */
 		KUNIT_EXPECT_EQ(test, 0,
 			lookup_tree(existing_directory_path_write, feature_immutable_path_write,
-				NULL, NULL, 0));
+				NULL, NULL, 0, 1));
 
 		/* T8: with other separator */
 		existing_directory_path_write[strlen(existing_directory_path_write)] = '/';
 		KUNIT_EXPECT_EQ(test, 0,
 			lookup_tree(existing_directory_path_write, feature_immutable_path_write,
-				NULL, NULL, 0));
+				NULL, NULL, 0, 1));
 		existing_directory_path_write[strlen(existing_directory_path_write) - 1] = '\0';
 	}
 
 	/* T9: Path not present in policy */
 	KUNIT_EXPECT_EQ(test, 0, lookup_tree(DUMMY_DIR, feature_immutable_path_open,
-		NULL, NULL, 0));
+		NULL, NULL, 0, 1));
 
 #endif /* DEFEX_USE_PACKED_RULES && DEFEX_RAMDISK_ENABLE*/
 	KUNIT_SUCCEED(test);

@@ -24,7 +24,7 @@
 #define XATTR_NAME_PA (XATTR_USER_PREFIX XATTR_PA_SUFFIX)
 
 #if defined(CONFIG_PROCA_GKI_20)
-#include "gki/task_integrity.h"
+#include "task_integrity.h"
 #include "proca.h"
 #else
 #include <linux/task_integrity.h>
@@ -42,7 +42,8 @@ struct lv {
 } __packed;
 
 /* This function is copied from __vfs_setxattr_noperm() */
-int proca_setxattr_noperm(struct dentry *dentry, const char *name,
+// kernel_device_modules-6.18/drivers/proca/proca_src/proca_fcntl.c:45:5: error: no previous prototype for function 'proca_setxattr_noperm' [-Werror,-Wmissing-prototypes]
+/*int proca_setxattr_noperm(struct dentry *dentry, const char *name,
 						const void *value, size_t size, int flags)
 {
 	struct inode *inode = dentry->d_inode;
@@ -58,54 +59,10 @@ int proca_setxattr_noperm(struct dentry *dentry, const char *name,
 			return -EIO;
 	}
 	return error;
-}
+}*/
 
 int proca_fcntl_setxattr(struct file *file, void __user *lv_xattr)
 {
-	struct inode *inode = file_inode(file);
-	struct lv lv_hdr = {0};
-	int rc = -EPERM;
-	void *x = NULL;
-
-	if (unlikely(!file || !lv_xattr))
-		return -EINVAL;
-
-	if (unlikely(copy_from_user(&lv_hdr, lv_xattr, sizeof(lv_hdr))))
-		return -EFAULT;
-
-	if (unlikely(lv_hdr.length > PAGE_SIZE))
-		return -EINVAL;
-
-	x = kmalloc(lv_hdr.length, GFP_NOFS);
-	if (unlikely(!x))
-		return -ENOMEM;
-
-	if (unlikely(copy_from_user(x, lv_xattr + sizeof(lv_hdr),
-		lv_hdr.length))) {
-		rc = -EFAULT;
-		goto out;
-	}
-
-	if (file->f_op && file->f_op->flush)
-		if (file->f_op->flush(file, current->files)) {
-			rc = -EOPNOTSUPP;
-			goto out;
-		}
-
-	inode_lock(inode);
-
-	if (task_integrity_allow_sign(TASK_INTEGRITY(current))) {
-		rc = proca_setxattr_noperm(d_real_comp(file->f_path.dentry),
-						XATTR_NAME_PA,
-						x,
-						lv_hdr.length,
-						0);
-	}
-	inode_unlock(inode);
-
-out:
-	kfree(x);
-
-	return rc;
+	return -EOPNOTSUPP;
 }
 EXPORT_SYMBOL_GPL(proca_fcntl_setxattr);

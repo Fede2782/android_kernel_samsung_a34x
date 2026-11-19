@@ -322,4 +322,10 @@ static const struct lsm_id struct_proca_lsmid = {
 static const struct lsm_id * proca_lsmid = &struct_proca_lsmid;
 #endif
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+#define VFS_NS "ANDROID_GKI_VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver"
+#else
+#define VFS_NS VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver
+#endif
+
 #endif /* __LINUX_PROCA_PORTING_H */

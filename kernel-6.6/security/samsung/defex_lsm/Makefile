@@ -8,6 +8,7 @@ SAFEPLACE_ENABLE=true
 IMMUTABLE_ENABLE=true
 IMMUTABLE_ROOT_ENABLE=false
 IMMUTABLE_ROOT_V2_ENABLE=false
+LINK_PROTECTION_ENABLE=false
 LP_ENABLE=true
 UMH_RESTRICTION_ENABLE=false
 TRUSTED_MAP_ENABLE=false
@@ -93,6 +94,13 @@ ifeq ($(CONFIG_SECURITY_DEFEX_IMR_V2),y)
     endif
 endif
 
+ifeq ($(CONFIG_SECURITY_DEFEX_LINK_PROTECTION),y)
+    ifneq ($(FACTORY_BUILD), true)
+        $(warning [DEFEX] Enable Link Protection)
+        LINK_PROTECTION_ENABLE=true
+    endif
+endif
+
 ifeq (,$(TARGET_BUILD_VARIANT))
     ifeq ($(CONFIG_SECURITY_DEFEX_USER),y)
         USER_BUILD := true
@@ -155,6 +163,10 @@ ifeq ($(IMMUTABLE_ROOT_V2_ENABLE), true)
     ifeq ($(CONFIG_SECURITY_DEFEX_IMR_V2_PERMISSIVE),y)
         DEFEX_DEFINES += -DDEFEX_PERMISSIVE_IMR_V2
     endif
+endif
+
+ifeq ($(LINK_PROTECTION_ENABLE), true)
+    DEFEX_DEFINES += -DDEFEX_LINK_PROTECTION_ENABLE
 endif
 
 ifeq ($(LP_ENABLE), true)
@@ -223,6 +235,7 @@ else
     DEFEX_DEFINES += -DDEFEX_PERMISSIVE_IM
     DEFEX_DEFINES += -DDEFEX_PERMISSIVE_IMR
     DEFEX_DEFINES += -DDEFEX_PERMISSIVE_IMR_V2
+#     DEFEX_DEFINES += -DDEFEX_PERMISSIVE_LPT
     DEFEX_DEFINES += -DDEFEX_PERMISSIVE_LP
     DEFEX_DEFINES += -DDEFEX_PERMISSIVE_PED
     DEFEX_DEFINES += -DDEFEX_DEBUG_ENABLE
@@ -274,7 +287,9 @@ ifneq ($(wildcard  $(defex_src)/pack_rules.c),)
     hostprogs := pack_rules
     hostprogs-y := pack_rules
     HOST_EXTRACFLAGS += $(ccflags-y)
+    # Clean generated artifacts created during the build process
     clean-files := $(obj)/defex_packed_rules.inc
+    clean-files += feature_trusted_map/dtm_engine_defaultpolicy.h
     DEPEND_LIST := $(obj)/pack_rules
 
     quiet_cmd_pack = PACK    $<

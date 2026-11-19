@@ -186,7 +186,7 @@ static inline struct key *proca_keyring_alloc(const char *description,
 }
 #endif
 
-int __init proca_load_x509_from_mem(const char *data, size_t size)
+static int __init proca_load_x509_from_mem(const char *data, size_t size)
 {
 	key_ref_t key;
 	int rc = 0;
@@ -219,7 +219,7 @@ int __init proca_load_x509_from_mem(const char *data, size_t size)
 extern char proca_local_ca_start_eng[];
 extern char proca_local_ca_end_eng[];
 
-int __init proca_import_eng_key(void)
+static  int __init proca_import_eng_key(void)
 {
 	size_t size = proca_local_ca_end_eng - proca_local_ca_start_eng;
 
@@ -227,7 +227,7 @@ int __init proca_import_eng_key(void)
 }
 #else
 
-int __init proca_import_eng_key(void)
+static int __init proca_import_eng_key(void)
 {
 	return 0;
 }
@@ -237,7 +237,7 @@ int __init proca_import_eng_key(void)
 extern char proca_local_ca_start_user[];
 extern char proca_local_ca_end_user[];
 
-int __init proca_import_user_key(void)
+static int __init proca_import_user_key(void)
 {
 	size_t size = proca_local_ca_end_user - proca_local_ca_start_user;
 

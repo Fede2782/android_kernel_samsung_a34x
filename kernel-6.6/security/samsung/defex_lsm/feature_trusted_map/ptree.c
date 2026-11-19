@@ -91,19 +91,30 @@ static int pptree_set_header(struct PPTree *tree)
 
 int pptree_set_data(struct PPTree *tree, const unsigned char *data)
 {
+	struct PPTree tmp_tree = {0};
 	unsigned int version, expected_version;
 	int headerStatus;
 
-	tree->data = data;
-	tree->allocated = 0;
-	headerStatus = pptree_set_header(tree);
-	version = pptree_get_version(tree);
+	tmp_tree.data = data;
+	headerStatus = pptree_set_header(&tmp_tree);
+	if (headerStatus)
+		return headerStatus;
+
+	version = pptree_get_version(&tmp_tree);
 	expected_version = pptree_expected_version();
 	if (version != expected_version)
 		defex_log_warn("DTM: tree version %u.%u, expected %u.%u",
 			version >> 8, version & 0xff,
 			expected_version >> 8, expected_version & 0xff);
-	return headerStatus;
+
+	tree->sTable = tmp_tree.sTable;
+	tree->bTable = tmp_tree.bTable;
+	tree->nodes = tmp_tree.nodes;
+	tree->behavior = tmp_tree.behavior;
+	tree->allocated = tmp_tree.allocated;
+	/* Publish the data last using release semantics */
+	smp_store_release(&tree->data, tmp_tree.data);
+	return 0;
 }
 
 void pptree_free(struct PPTree *tree)

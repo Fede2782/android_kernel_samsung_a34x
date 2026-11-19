@@ -18,10 +18,28 @@
 
 #define STATIC_RULES_MAX_STR		32
 #define INTEGRITY_LENGTH		32
-#define FEATURE_NAME_MAX_STR		32
+#define FEATURE_NAME_MAX_STR		64
 
 #define GET_ITEM_OFFSET(item_ptr, base_ptr)	(((char *)item_ptr) - ((char *)base_ptr))
 #define GET_ITEM_PTR(offset, base_ptr)		((struct rule_item_struct *)(((char *)base_ptr) + (offset)))
+
+#define LOAD_FLAG_DPOLICY		0x01
+#if defined(DEFEX_SINGLE_RULES_FILE)
+#define LOAD_FLAG_DPOLICY_SYSTEM	0x01
+#else
+#define LOAD_FLAG_DPOLICY_SYSTEM	0x02
+#endif
+#define LOAD_FLAG_SYSTEM_FIRST		0x04
+#define LOAD_FLAG_TIMEOUT		0x08
+#define LOAD_FLAG_RECOVERY		0x10
+
+#define FOR_EACH_RULES(_iter, _max, _is_system)                          \
+	for ((_iter) = 0,                                                \
+	     (_max) = ((get_load_flags() &                               \
+		(LOAD_FLAG_DPOLICY | LOAD_FLAG_DPOLICY_SYSTEM)) ==       \
+		(LOAD_FLAG_DPOLICY | LOAD_FLAG_DPOLICY_SYSTEM)) ? 2 : 1; \
+	     (_iter) < (_max);                                        	 \
+	     (_iter)++, (_is_system) = !(_is_system))
 
 enum feature_types {
 	dummy = 0

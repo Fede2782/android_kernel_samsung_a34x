@@ -12,12 +12,12 @@
 
 #include <linux/binfmts.h>
 #include <linux/compiler.h>
-#include <linux/defex.h>
 #include <linux/errno.h>
 #include <linux/fs.h>
 #include <linux/slab.h>
 #include <linux/sched.h>
 #include <linux/types.h>
+#include <linux/defex.h>
 
 #include "dtm_utils.h"
 #include "include/defex_internal.h"

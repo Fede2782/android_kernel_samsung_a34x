@@ -58,7 +58,8 @@ static int get_first_feature(int feature_type)
 	TEST_FEATURE(feature_safeplace_status);
 	TEST_FEATURE(feature_immutable_path_open);
 	TEST_FEATURE(feature_immutable_path_write);
-	TEST_FEATURE(feature_immutable_src_exception);
+	TEST_FEATURE(feature_immutable_src_open_exception);
+	TEST_FEATURE(feature_immutable_src_write_exception);
 	TEST_FEATURE(feature_immutable_status);
 	TEST_FEATURE(feature_umhbin_path);
 

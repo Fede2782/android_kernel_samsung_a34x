@@ -211,6 +211,9 @@ static int get_support_part_id(struct vfsmount *mnt)
 #ifndef FUSE_SUPER_MAGIC
 #define FUSE_SUPER_MAGIC	0x65735546
 #endif
+#ifndef EXFAT_SUPER_MAGIC
+#define EXFAT_SUPER_MAGIC       0x2011BAB0
+#endif
 static int is_sdcard(struct vfsmount *mnt)
 {
 	/* internal storage (external storage after Andorid 11.x)
@@ -222,6 +225,9 @@ static int is_sdcard(struct vfsmount *mnt)
 	else if (mnt->mnt_sb->s_magic == SDFAT_SUPER_MAGIC)
 		return true;
 	else if (mnt->mnt_sb->s_magic == MSDOS_SUPER_MAGIC)
+		return true;
+        /* EXFAT from kernel 6.6 over */
+	else if (mnt->mnt_sb->s_magic == EXFAT_SUPER_MAGIC)
 		return true;
 
 	return false;

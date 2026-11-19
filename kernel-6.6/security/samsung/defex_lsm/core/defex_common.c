@@ -185,6 +185,36 @@ int init_defex_context(struct defex_context *dc, int syscall, struct task_struct
 	return 1;
 }
 
+#ifdef DEFEX_LINK_PROTECTION_ENABLE
+int init_defex_link_context(struct defex_context *dc,struct task_struct *p, int syscall, struct path *target_path,
+	int dfd, const char *file_name, unsigned int open_flags)
+{
+	memset(dc, 0, sizeof(struct defex_context));
+
+	dc->syscall_no = syscall;
+	dc->task = p;
+	dc->open_flags = open_flags;
+	dc->dfd = dfd;
+
+	if (p == current)
+		dc->cred = (struct cred *)current_cred();
+	if (!dc->cred)
+		return 0;
+
+	if (IS_ERR_OR_NULL(target_path)) {
+		if (syscall == __DEFEX_openat && file_name) 
+			return 1;
+		return 0;
+	}
+
+	if (syscall == __DEFEX_symlinkat)
+		dc->root_path = target_path;
+	else
+		dc->target_dpath = target_path;
+	return 1;
+}
+#endif //DEFEX_LINK_PROTECTION_ENABLE
+
 void release_defex_context(struct defex_context *dc)
 {
 	if (check_page_ptr((void *)dc->process_name_buff)) {
@@ -205,6 +235,21 @@ void release_defex_context(struct defex_context *dc)
 		dc->process_file = NULL;
 	}
 #endif /* DEFEX_CACHES_ENABLE */
+#ifdef DEFEX_LINK_PROTECTION_ENABLE
+	if (dc->root_name_buff) {
+		free_page((unsigned long)dc->root_name_buff);
+		dc->root_name_buff = NULL;
+	}
+	if (dc->root_grabbed) {
+		path_put(dc->root_path);
+		kfree(dc->root_path);
+		dc->root_path = NULL;
+	}
+	if (dc->normalized_name) {
+		kfree(dc->normalized_name);
+		dc->normalized_name = NULL;
+	}
+#endif //DEFEX_LINK_PROTECTION_ENABLE
 }
 
 struct file *get_dc_process_file(struct defex_context *dc)

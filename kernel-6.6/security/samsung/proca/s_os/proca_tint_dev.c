@@ -26,7 +26,7 @@
 #include <linux/file.h>
 #include <linux/compat.h>
 
-#include "gki/task_integrity.h"
+#include "task_integrity.h"
 #include "proca_tint_dev.h"
 #include "proca.h"
 

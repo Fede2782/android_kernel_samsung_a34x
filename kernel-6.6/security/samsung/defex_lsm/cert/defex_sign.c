@@ -176,7 +176,7 @@ __visible_for_testing int defex_public_key_verify_signature(key_ref_t key_ref,
 }
 #endif /* KERNEL_VER_GTE(3, 7, 0) */
 
-int defex_calc_hash(const char *data, unsigned int size, unsigned char *hash)
+static int defex_calc_hash(const char *data, unsigned int size, unsigned char *hash)
 {
 	struct crypto_shash *handle;
 	struct shash_desc *shash;

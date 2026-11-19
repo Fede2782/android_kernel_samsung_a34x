@@ -9,10 +9,12 @@
 #ifndef __CONFIG_SECURITY_DEFEX_H
 #define __CONFIG_SECURITY_DEFEX_H
 
+#define DEFEX_RETRY_NOFOLLOW 16
+
 /* Defex init API */
 int task_defex_enforce(struct task_struct *p, struct file *f, int syscall, ...);
+int task_defex_link_protection(struct task_struct *p, int syscall, struct path *link, int dfd, const char *name, unsigned int open_flags);
 int task_defex_zero_creds(struct task_struct *tsk);
 asmlinkage int defex_syscall_enter(long int syscallno, struct pt_regs *regs);
-int task_defex_user_exec(const char *new_file);
 void __init defex_load_rules(void);
 #endif /* CONFIG_SECURITY_DEFEX_H */

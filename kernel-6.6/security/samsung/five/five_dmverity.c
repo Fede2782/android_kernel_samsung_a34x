@@ -241,7 +241,8 @@ enum five_dmverity_codes is_dmverity_loop(
 
 	bdev = call_blkdev_get_by_dev(i_sb->s_dev, mode_bdev, NULL);
 
-	if (IS_ERR_OR_NULL(bdev) || MAJOR(GET_BDEV(bdev)->bd_dev) != LOOP_MAJOR) {
+	if (IS_ERR_OR_NULL(bdev) ||
+		MAJOR(GET_BDEV(bdev)->bd_dev) != LOOP_MAJOR) {
 		result = FIVE_DMV_NO_BD_LOOP_DEVICE;
 		goto exit;
 	}

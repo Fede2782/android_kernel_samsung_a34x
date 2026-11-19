@@ -35,8 +35,6 @@ struct five_hook_heads five_hook_heads = {
 		LIST_HEAD_INIT(five_hook_heads.file_processed),
 	.file_skipped =
 		LIST_HEAD_INIT(five_hook_heads.file_skipped),
-	.file_signed =
-		LIST_HEAD_INIT(five_hook_heads.file_signed),
 	.task_forked =
 		LIST_HEAD_INIT(five_hook_heads.task_forked),
 	.integrity_reset =
@@ -51,19 +49,6 @@ void five_hook_file_processed(struct task_struct *task,
 				size_t xattr_size, int result)
 {
 	call_void_hook(file_processed,
-		task,
-		task_integrity_read(TASK_INTEGRITY(task)),
-		file,
-		xattr,
-		xattr_size,
-		result);
-}
-
-void five_hook_file_signed(struct task_struct *task,
-				struct file *file, void *xattr,
-				size_t xattr_size, int result)
-{
-	call_void_hook(file_signed,
 		task,
 		task_integrity_read(TASK_INTEGRITY(task)),
 		file,

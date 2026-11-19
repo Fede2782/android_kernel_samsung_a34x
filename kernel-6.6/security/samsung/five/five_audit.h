@@ -18,7 +18,11 @@
 #ifndef __LINUX_FIVE_AUDIT_H
 #define __LINUX_FIVE_AUDIT_H
 
+#if IS_BUILTIN(CONFIG_FIVE)
 #include <linux/task_integrity.h>
+#else
+#include "task_integrity.h"
+#endif
 
 void five_audit_verbose(struct task_struct *task, struct file *file,
 		const char *op, enum task_integrity_value prev,
@@ -29,9 +33,6 @@ void five_audit_info(struct task_struct *task, struct file *file,
 void five_audit_err(struct task_struct *task, struct file *file,
 		const char *op, enum task_integrity_value prev,
 		enum task_integrity_value tint, const char *cause, int result);
-void five_audit_tee_msg(const char *func, const char *cause, int rc,
-							uint32_t origin);
-
 void five_audit_hexinfo(struct file *file,
 		const char *msg, char *data, size_t data_length);
 

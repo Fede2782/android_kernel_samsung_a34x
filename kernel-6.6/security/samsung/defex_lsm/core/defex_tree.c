@@ -1206,8 +1206,9 @@ void d_tree_add_link(struct d_tree_item *item, unsigned short offset, unsigned i
 	unsigned short *new_link_array;
 	unsigned int i, link_size = 0, is_exist = 0;
 
-	feature &= (feature_immutable_src_exception | feature_immutable_dst_exception
-		| feature_immutable_root | feature_immutable_root_v2);
+	feature &= (feature_immutable_src_open_exception | feature_immutable_src_write_exception
+		| feature_immutable_dst_exception | feature_immutable_root
+		| feature_immutable_root_v2 | feature_link_protection);
 	old_link_array = (const unsigned short *)d_tree_get_table_data(d_tree_bin_table, &rules_tree,
 		item->link_index, &link_size);
 	new_link_array = malloc(link_size + 16);

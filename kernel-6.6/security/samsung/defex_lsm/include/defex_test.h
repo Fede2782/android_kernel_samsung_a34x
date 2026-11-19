@@ -64,7 +64,7 @@ extern int task_defex_safeplace(struct defex_context *dc);
 #endif /* DEFEX_SAFEPLACE_ENABLE */
 
 #ifdef DEFEX_IMMUTABLE_ENABLE
-extern int task_defex_src_exception(struct defex_context *dc);
+extern int task_defex_src_exception(struct defex_context *dc, int attribute);
 extern int task_defex_immutable(struct defex_context *dc, int attribute);
 #endif /* DEFEX_IMMUTABLE_ENABLE */
 

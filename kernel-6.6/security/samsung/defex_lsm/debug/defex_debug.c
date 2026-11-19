@@ -32,7 +32,7 @@ static int last_cmd;
 #if (defined(DEFEX_LOG_BUFFER_ENABLE) || defined(DEFEX_LOG_FILE_ENABLE))
 unsigned char *log_buf;
 DEFINE_SPINLOCK(log_buf_lock);
-static unsigned int log_buf_in_index, log_buf_out_index;
+static unsigned long log_buf_in_index, log_buf_out_index;
 static unsigned long log_buf_size, log_buf_mask;
 
 #ifdef DEFEX_LOG_FILE_ENABLE
@@ -51,8 +51,10 @@ __visible_for_testing int log_buf_init(void)
 			break;
 		log_buf_size >>= 1;
 	} while (log_buf_size > PAGE_SIZE);
-	if (!log_buf)
+	if (!log_buf) {
+		log_buf_size = 0;
 		ret = -1;
+	}
 
 	log_buf_in_index = 0;
 	log_buf_out_index = 0;
@@ -66,69 +68,76 @@ __visible_for_testing int log_buf_init(void)
 __visible_for_testing int log_buffer_put(const char *msg, int msg_len)
 {
 	char c;
-	int avail, ret = -1;
+	int avail;
+	unsigned long flags;
+	int ret = -1;
 
-	if (!log_buf_size)
+	if (log_buf_size == 0 || msg_len == 0)
 		return ret;
 
-	spin_lock(&log_buf_lock);
-	avail = log_buf_size - ((log_buf_in_index - log_buf_out_index) & log_buf_mask);
-	if (avail > msg_len) {
-		do {
+	spin_lock_irqsave(&log_buf_lock, flags);
+
+	avail = log_buf_size - (log_buf_in_index - log_buf_out_index);
+	if (avail > msg_len + 1) {
+		while (msg_len--) {
 			c = *msg++;
-			log_buf[log_buf_in_index++] = c;
-			log_buf_in_index &= log_buf_mask;
-		} while (--msg_len);
+			log_buf[log_buf_in_index & log_buf_mask] = c;
+			log_buf_in_index++;
+		}
 		if (c != '\n') {
-			log_buf[log_buf_in_index++] = '\n';
-			log_buf_in_index &= log_buf_mask;
+			log_buf[log_buf_in_index & log_buf_mask] = '\n';
+			log_buf_in_index++;
 		}
 		ret = 0;
 	}
-	spin_unlock(&log_buf_lock);
+
+	spin_unlock_irqrestore(&log_buf_lock, flags);
+
 	return ret;
 }
 
 __visible_for_testing int log_buffer_get(char *str, int buff_size)
 {
 	char value;
-	int index = 0;
-	unsigned int log_buf_out_local;
+	unsigned long flags;
+	unsigned long log_buf_out_local;
+	unsigned long used;
+	unsigned int index = 0;
 
-	if (log_buf_in_index == log_buf_out_index || buff_size < 2)
+	if (log_buf_size == 0)
 		return 0;
 
-	spin_lock(&log_buf_lock);
+	if (log_buf_in_index == log_buf_out_index)
+		return 0;
+
+	spin_lock_irqsave(&log_buf_lock, flags);
+
+	used = log_buf_in_index - log_buf_out_index;
+	if (used == 0) {
+		spin_unlock_irqrestore(&log_buf_lock, flags);
+		return 0;
+	}
+
 	log_buf_out_local = log_buf_out_index;
+
 	do {
-		value = log_buf[log_buf_out_local++];
+		value = log_buf[log_buf_out_local & log_buf_mask];
+		log_buf_out_local++;
+
 		str[index++] = value;
-		log_buf_out_local &= log_buf_mask;
+
 		if (value == '\n') {
 			str[index] = 0;
 			log_buf_out_index = log_buf_out_local;
-			spin_unlock(&log_buf_lock);
+			spin_unlock_irqrestore(&log_buf_lock, flags);
 			return index;
 		}
-	} while (--buff_size > 1 && (log_buf_in_index != log_buf_out_local));
-	spin_unlock(&log_buf_lock);
+	} while (--buff_size > 1 &&
+		 (log_buf_in_index != log_buf_out_local) &&
+		 (log_buf_out_local - log_buf_out_index) < used);
+
+	spin_unlock_irqrestore(&log_buf_lock, flags);
 	return 0;
-}
-
-void log_buffer_flush(void)
-{
-	char msg[MAX_MSG_LEN];
-	int msg_len;
-
-	pr_info("%s== Buffer flushing begin ==", DEFEX_LOG_TAG);
-
-	do {
-		msg_len = log_buffer_get(&msg[0], MAX_MSG_LEN);
-		if (msg_len)
-			pr_info("%s", msg);
-	} while (msg_len);
-
-	pr_info("%s== Buffer flushing end ==", DEFEX_LOG_TAG);
 }
 
 #ifdef DEFEX_LOG_FILE_ENABLE
@@ -213,6 +222,27 @@ void storage_log_process(void)
 }
 #endif /* DEFEX_LOG_FILE_ENABLE */
 
+#define DEFEX_TIME_PREFIX_LEN 15  /* "[00000.000000] " */
+
+static inline int defex_format_time_prefix(char *msg)
+{
+	s64 ns, sec, usec;
+
+	if (system_state < SYSTEM_RUNNING)
+		ns = 0;
+	else
+		ns = ktime_to_ns(ktime_get_boottime());
+
+	sec  = div_s64(ns, 1000000000LL);
+	usec = div_s64(ns - sec * 1000000000LL, 1000LL);
+
+	sec %= 100000;
+
+	snprintf(msg, DEFEX_TIME_PREFIX_LEN + 1, "[%05lld.%06lld] ",
+		 (long long)sec, (long long)usec);
+
+	return DEFEX_TIME_PREFIX_LEN;
+}
 #endif /* DEFEX_LOG_BUFFER_ENABLE || DEFEX_LOG_FILE_ENABLE */
 
 void defex_print_msg(const enum defex_log_level msg_type, const char *format, ...)
@@ -223,17 +253,17 @@ void defex_print_msg(const enum defex_log_level msg_type, const char *format, ..
 	static const char header[] = DEFEX_LOG_TAG;
 
 #if (defined(DEFEX_LOG_BUFFER_ENABLE) || defined(DEFEX_LOG_FILE_ENABLE))
-	if ((msg_type != MSG_TIMEOFF) && (msg_type != MSG_BLOB)) {
-		ktime_t cur_time = ktime_get_boottime();
-
-		ktime_msg_len = snprintf(msg, MAX_MSG_LEN,
-			"[% 4lld.%04lld] ", cur_time/1000000000, (cur_time%1000000000)/100000);
-	}
+	if ((msg_type != MSG_TIMEOFF) && (msg_type != MSG_BLOB))
+		ktime_msg_len = defex_format_time_prefix(msg);
 #endif /* DEFEX_LOG_BUFFER_ENABLE || DEFEX_LOG_FILE_ENABLE */
 
 	va_start(aptr, format);
 	msg_len = vsnprintf(msg + ktime_msg_len, MAX_MSG_LEN - ktime_msg_len, format, aptr);
 	va_end(aptr);
+
+	if ((msg_len + ktime_msg_len) >= MAX_MSG_LEN)
+		msg_len = (MAX_MSG_LEN - 1) - ktime_msg_len;
+
 	switch (msg_type) {
 	case MSG_CRIT:
 		pr_crit("%s%s\n", header, msg + ktime_msg_len);
@@ -419,7 +449,9 @@ __visible_for_testing ssize_t debug_store(struct kobject *kobj, struct kobj_attr
 		"int_status=",
 		"imr_status=",
 		"get_log",
-		"get_features"
+		"get_features",
+		"imr_v2_status=",
+		"lp_status="
 	};
 
 	if (!buf || !p)
@@ -465,6 +497,16 @@ __visible_for_testing ssize_t debug_store(struct kobject *kobj, struct kobj_attr
 #ifdef DEFEX_INTEGRITY_ENABLE
 		ret = set_feature_status(buf + l, FEATURE_INTEGRITY, FEATURE_INTEGRITY_SOFT);
 #endif /* DEFEX_INTEGRITY_ENABLE */
+		break;
+	case DBG_SET_IMR_V2_STATUS:
+#ifdef DEFEX_IMMUTABLE_ROOT_V2_ENABLE
+		ret = set_feature_status(buf + l, FEATURE_IMMUTABLE_ROOT_V2, FEATURE_IMMUTABLE_ROOT_V2_SOFT);
+#endif /* DEFEX_IMMUTABLE_ROOT_V2_ENABLE */
+		break;
+	case DBG_SET_LP_STATUS:
+#ifdef DEFEX_LINK_PROTECTION_ENABLE
+		ret = set_feature_status(buf + l, FEATURE_LINK_PROTECTION, FEATURE_LINK_PROTECTION_ENFORCE);
+#endif /* DEFEX_LINK_PROTECTION_ENABLE */
 		break;
 	case DBG_GET_LOG:
 	case DBG_GET_FEATURES:
@@ -524,7 +566,7 @@ __visible_for_testing ssize_t debug_show(struct kobject *kobj, struct kobj_attri
 	return res;
 }
 
-__visible_for_testing struct kobj_attribute debug_attribute = __ATTR(debug, 0660,
+__visible_for_testing struct kobj_attribute debug_attribute = __ATTR(debug, 0644,
 			debug_show, debug_store);
 
 int defex_create_debug(struct kset *defex_kset)

@@ -24,20 +24,17 @@
 #include <linux/scatterlist.h>
 #include <linux/slab.h>
 #include <linux/err.h>
-#include <crypto/hash_info.h>
 #include "five.h"
 
 int __init five_init(void)
 {
-	int rc;
+	int rc = 0;
 
-	rc = five_keyring_init();
+#if IS_MODULE(CONFIG_FIVE)
+	rc = five_task_integrity_cache_init();
 	if (rc)
 		return rc;
-	rc = five_load_built_x509();
-	if (rc)
-		return rc;
-	rc = five_init_crypto();
+#endif
 
 	return rc;
 }

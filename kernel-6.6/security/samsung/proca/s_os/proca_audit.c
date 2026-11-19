@@ -21,7 +21,7 @@
 #include <linux/audit.h>
 
 #if defined(CONFIG_PROCA_GKI_20)
-#include "gki/task_integrity.h"
+#include "task_integrity.h"
 #else
 #include <linux/task_integrity.h>
 #endif
@@ -31,6 +31,8 @@
 #include "proca_log.h"
 #include "proca_porting.h"
 #include "proca_vfs.h"
+// kernel_device_modules-6.18/drivers/proca/proca_src/s_os/proca_audit.c:38:6: error: no previous prototype for function 'proca_audit_err'
+#include "proca_audit.h"
 
 static void proca_audit_msg(struct task_struct *task, struct file *file,
 		const char *op, const char *cause);

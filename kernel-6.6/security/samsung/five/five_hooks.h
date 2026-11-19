@@ -21,7 +21,12 @@
 #include <linux/file.h>
 #include <linux/rculist.h>
 #include <linux/sched.h>
+
+#if IS_BUILTIN(CONFIG_FIVE)
 #include <linux/task_integrity.h>
+#else
+#include "task_integrity.h"
+#endif
 
 void five_hook_file_processed(struct task_struct *task,
 				struct file *file, void *xattr,
@@ -34,10 +39,6 @@ void five_hook_task_forked(struct task_struct *parent,
 
 void five_hook_file_skipped(struct task_struct *task,
 				struct file *file);
-
-void five_hook_file_signed(struct task_struct *task,
-				struct file *file, void *xattr,
-				size_t xattr_size, int result);
 
 void five_hook_integrity_reset(struct task_struct *task,
 			       struct file *file,
@@ -60,10 +61,6 @@ union five_list_options {
 				struct task_struct *child,
 				enum task_integrity_value child_tint_value);
 
-	void (*file_signed)(struct task_struct *task,
-				enum task_integrity_value tint_value,
-				struct file *file, void *xattr,
-				size_t xattr_size, int result);
 	void (*integrity_reset)(struct task_struct *task);
 	void (*integrity_reset2)(struct task_struct *task,
 				 struct file *file,
@@ -73,7 +70,6 @@ union five_list_options {
 struct five_hook_heads {
 	struct list_head file_processed;
 	struct list_head file_skipped;
-	struct list_head file_signed;
 	struct list_head task_forked;
 	struct list_head integrity_reset;
 	struct list_head integrity_reset2;

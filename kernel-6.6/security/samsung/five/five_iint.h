@@ -18,8 +18,6 @@ struct five_iint_cache {
 	dev_t real_dev;
 	unsigned long five_flags;
 	enum five_file_integrity five_status;
-	struct integrity_label *five_label;
-	bool five_signing;
 };
 
 struct five_iint_cache *five_iint_find(struct inode *inode);

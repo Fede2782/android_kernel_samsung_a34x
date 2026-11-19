@@ -61,7 +61,7 @@ int dtm_enforce(struct dtm_context *context)
 
 	if (first_run) {
 		// Minimum log: make obvious DTM is active
-		if (dtm_tree.data)
+		if (smp_load_acquire(&dtm_tree.data))
 			defex_log_warn("DTM: policy found, "
 #ifdef DEFEX_PERMISSIVE_TM
 					"permissive"
@@ -93,8 +93,8 @@ int dtm_enforce(struct dtm_context *context)
 	else
 #endif
 		pptree = &dtm_tree;
-	if (!pptree->data) { /* Should never happen */
-		defex_log_warn("(0) TME: neither dynamic nor hardcoded rules loaded");
+	if (!smp_load_acquire(&pptree->data)) { /* Should never happen */
+		dtm_trace("(0) TME: neither dynamic nor hardcoded rules loaded");
 		return DTM_ALLOW;
 	}
 	memset(&pp_ctx, 0, sizeof(pp_ctx));

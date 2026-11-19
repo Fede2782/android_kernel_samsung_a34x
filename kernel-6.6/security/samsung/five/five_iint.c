@@ -71,11 +71,8 @@ static void five_iint_init_always(struct five_iint_cache *iint,
 
 static void five_iint_free(struct five_iint_cache *iint)
 {
-	kfree(iint->five_label);
-	iint->five_label = NULL;
 	iint->five_flags = 0UL;
 	iint->five_status = FIVE_FILE_UNKNOWN;
-	iint->five_signing = false;
 	mutex_destroy(&iint->mutex);
 	kmem_cache_free(five_iint_cache, iint);
 }
@@ -168,7 +165,6 @@ static void five_iint_init_once(void *foo)
 	memset(iint, 0, sizeof(*iint));
 	iint->five_flags = 0UL;
 	iint->five_status = FIVE_FILE_UNKNOWN;
-	iint->five_signing = false;
 }
 
 int __init five_iintcache_init(void)

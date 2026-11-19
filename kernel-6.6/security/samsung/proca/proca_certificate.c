@@ -29,9 +29,9 @@
 #include <crypto/sha.h>
 #endif
 
+#include "s_os/proca_vfs.h"
 #include "proca_log.h"
 #include "proca_certificate.h"
-#include "five_crypto.h"
 #include "five_testing.h"
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 42)
@@ -294,6 +294,90 @@ bool is_certificate_relevant_to_task(
 
 #define PROCA_MAX_DIGEST_SIZE 64
 
+/**
+ * calc_file_hash - calculate file hash using kernel crypto API (SHA1 only)
+ * @file: pointer to the file structure
+ * @hash: output buffer for the hash
+ * @hash_len: pointer to the size of the hash buffer, updated with actual hash size
+ *
+ * Return: 0 on success, error code otherwise
+ */
+static int calc_file_hash(struct file *file, u8 *hash, size_t *hash_len)
+{
+	struct crypto_shash *tfm;
+	SHASH_DESC_ON_STACK(desc, NULL);
+	char *buffer;
+	loff_t pos = 0;
+	ssize_t bytes_read;
+	int result = 0;
+	size_t digest_size;
+
+	/* Allocate SHA1 hash transformation */
+	tfm = crypto_alloc_shash("sha1", 0, 0);
+	if (IS_ERR(tfm)) {
+		PROCA_WARN_LOG("Failed to allocate SHA1 transform");
+		return PTR_ERR(tfm);
+	}
+
+	/* Set up hash descriptor */
+	desc->tfm = tfm;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 2, 0)
+	desc->flags = 0;
+#endif
+
+	/* Get digest size */
+	digest_size = crypto_shash_digestsize(tfm);
+	if (*hash_len < digest_size) {
+		PROCA_WARN_LOG("Hash buffer too small: %zu, need %zu", *hash_len, digest_size);
+		result = -EINVAL;
+		goto out_free_tfm;
+	}
+
+	/* Initialize hash */
+	result = crypto_shash_init(desc);
+	if (result != 0) {
+		PROCA_WARN_LOG("crypto_shash_init failed, rc - %d", result);
+		goto out_free_tfm;
+	}
+
+	/* Allocate buffer for reading file */
+	buffer = kmalloc(PAGE_SIZE, GFP_KERNEL);
+	if (!buffer) {
+		result = -ENOMEM;
+		goto out_free_tfm;
+	}
+
+	/* Read file and update hash */
+	while ((bytes_read = proca_kernel_read(file, pos, buffer, PAGE_SIZE)) > 0) {
+		result = crypto_shash_update(desc, buffer, bytes_read);
+		if (result != 0) {
+			PROCA_WARN_LOG("crypto_shash_update failed, rc - %d", result);
+			break;
+		}
+		pos += bytes_read;
+	}
+
+	/* Handle read error */
+	if (bytes_read < 0) {
+		PROCA_WARN_LOG("kernel_read failed, rc - %ld", bytes_read);
+		result = bytes_read;
+	} else {
+		/* Finalize hash calculation */
+		result = crypto_shash_final(desc, hash);
+		if (result == 0) {
+			*hash_len = digest_size;
+		} else {
+			PROCA_WARN_LOG("crypto_shash_final failed, rc - %d", result);
+		}
+	}
+
+	kfree(buffer);
+
+out_free_tfm:
+	crypto_free_shash(tfm);
+	return result;
+}
+
 bool is_certificate_relevant_to_file(
 			const struct proca_certificate *parsed_cert,
 			struct file *file)
@@ -304,7 +388,7 @@ bool is_certificate_relevant_to_file(
 
 	PROCA_BUG_ON(!file || !parsed_cert);
 
-	result = five_calc_file_hash(file, HASH_ALGO_SHA1, stored_file_hash, &hash_len);
+	result = calc_file_hash(file, stored_file_hash, &hash_len);
 	if (result) {
 		PROCA_WARN_LOG("File hash calculation is failed");
 		return false;

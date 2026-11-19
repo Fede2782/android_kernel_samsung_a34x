@@ -103,6 +103,14 @@ config SECURITY_DEFEX_IMR_V2_PERMISSIVE
 	  This lets defex to know whether device supports Immutable root v2 permissive mode or not.
 	  If you are unsure how to answer this question, answer N.
 
+config SECURITY_DEFEX_LINK_PROTECTION
+	bool "Link Protection"
+	depends on SECURITY_DEFEX
+	default n
+	help
+	  This lets defex to know whether device supports Link Protection or not.
+	  If you are unsure how to answer this question, answer N.
+
 config SECURITY_DEFEX_SEC_FACTORY
 	bool "Factory build"
 	depends on SECURITY_DEFEX

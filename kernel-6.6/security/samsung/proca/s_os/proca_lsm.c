@@ -22,7 +22,7 @@
 
 #if defined(CONFIG_PROCA_GKI_20)
 #include <trace/hooks/security.h>
-#include "gki/task_integrity.h"
+#include "task_integrity.h"
 #include "proca.h"
 #else
 #include <linux/proca.h>
@@ -62,11 +62,6 @@ static void proca_hook_file_processed(struct task_struct *task,
 				struct file *file, void *cert,
 				size_t cert_size, int result);
 
-static void proca_hook_file_signed(struct task_struct *task,
-				enum task_integrity_value tint_value,
-				struct file *file, void *cert,
-				size_t cert_size, int result);
-
 static void proca_hook_file_skipped(struct task_struct *task,
 				enum task_integrity_value tint_value,
 				struct file *file);
@@ -78,7 +73,6 @@ static void proca_hook_reset_integrity(struct task_struct *task,
 static struct five_hook_list five_ops[] = {
 	FIVE_HOOK_INIT(task_forked, proca_hook_task_forked),
 	FIVE_HOOK_INIT(file_processed, proca_hook_file_processed),
-	FIVE_HOOK_INIT(file_signed, proca_hook_file_signed),
 	FIVE_HOOK_INIT(file_skipped, proca_hook_file_skipped),
 	FIVE_HOOK_INIT(integrity_reset2, proca_hook_reset_integrity),
 };
@@ -90,7 +84,9 @@ static struct class *proca_class;
 
 static int g_proca_inited;
 
+#ifndef CONFIG_PROCA_DDK_BUILD
 static const char __UNIQUE_ID(built_with)[] __used __section(".modinfo") __aligned(1) = "built_with=DDK";
+#endif
 
 static struct proca_task_descr *prepare_proca_task_descr(
 				struct task_struct *task, struct file *file,
@@ -215,14 +211,6 @@ static void proca_hook_file_processed(struct task_struct *task,
 						target_task_descr))
 				destroy_proca_task_descr(target_task_descr);
 	}
-}
-
-static void proca_hook_file_signed(struct task_struct *task,
-				enum task_integrity_value tint_value,
-				struct file *file, void *cert,
-				size_t cert_size, int result)
-{
-	return;
 }
 
 static void proca_hook_file_skipped(struct task_struct *task,
@@ -479,5 +467,5 @@ MODULE_DESCRIPTION("PROCA LSM module");
 MODULE_LICENSE("GPL");
 
 #if IS_MODULE(CONFIG_PROCA)
-MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
+MODULE_IMPORT_NS(VFS_NS);
 #endif

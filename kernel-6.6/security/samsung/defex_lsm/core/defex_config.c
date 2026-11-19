@@ -60,6 +60,9 @@ global_features_status |= FEATURE_IMMUTABLE_ROOT_V2;
 global_features_status |= FEATURE_IMMUTABLE_ROOT_V2_SOFT;
 #endif /* DEFEX_PERMISSIVE_IMR_V2 */
 #endif /* DEFEX_IMMUTABLE_ROOT_V2_ENABLE */
+#ifdef DEFEX_LINK_PROTECTION_ENABLE
+global_features_status |= FEATURE_LINK_PROTECTION;
+#endif /* DEFEX_LINK_PROTECTION_ENABLE */
 }
 
 #if defined(DEFEX_DEBUG_ENABLE) || defined(DEFEX_LOG_BUFFER_ENABLE) \

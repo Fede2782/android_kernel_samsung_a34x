@@ -22,6 +22,39 @@
 	.err_code = (errno) \
 }
 
+#define IMMUTABLE_ROOT_SYSCALL_LIST(X) \
+	X(__DEFEX_openat) \
+	X(__DEFEX_read) \
+	X(__DEFEX_write) \
+	X(__DEFEX_readv) \
+	X(__DEFEX_writev)
+
+#define IMMUTABLE_ROOT_WRITE_SYSCALL_LIST(X) \
+	X(__DEFEX_write) \
+	X(__DEFEX_writev)
+
+#define IMMUTABLE_ROOT_V2_SYSCALL_LIST(X) \
+	X(__DEFEX_openat) \
+	X(__DEFEX_write) \
+	X(__DEFEX_writev)
+
+#define IMMUTABLE_SYSCALL_LIST(X) \
+	X(__DEFEX_openat) \
+	X(__DEFEX_write) \
+	X(__DEFEX_writev)
+
+#define SYSCALL_CASE(name) case name:
+
+#define DEFINE_SYSCALL_CHECK(fn_name, LIST_MACRO) \
+static inline bool fn_name(long sc) { \
+	switch (sc) { \
+		LIST_MACRO(SYSCALL_CASE) \
+		return true; \
+	default: \
+		return false; \
+	} \
+}
+
 enum defex_local_syscall {
 	__DEFEX_empty = 0,
 	__DEFEX_rmdir,
@@ -68,9 +101,13 @@ enum defex_local_syscall {
 	__DEFEX_open,   // -> included to the source
 	__DEFEX_openat, // -> included to the source
 	__DEFEX_write,  // -> included to the source
-	__DEFEX_writev,
-	__DEFEX_pwrite64,
-	__DEFEX_pwritev,
+	__DEFEX_writev, // -> included to the source
+	__DEFEX_pwrite64, // -> included to the source
+	__DEFEX_pwritev,  // -> included to the source
+	__DEFEX_read,   // -> included to the source
+	__DEFEX_readv,  // -> included to the source
+	__DEFEX_pread64,// -> included to the source
+	__DEFEX_preadv, // -> included to the source
 	__DEFEX_sendfile,
 	__DEFEX_signalfd4,
 	__DEFEX_vmsplice,

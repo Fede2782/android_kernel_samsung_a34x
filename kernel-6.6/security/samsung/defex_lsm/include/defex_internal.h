@@ -53,6 +53,8 @@
 #define FEATURE_IMMUTABLE_ROOT_SOFT		(1 << 17)
 #define FEATURE_IMMUTABLE_ROOT_V2		(1 << 18)
 #define FEATURE_IMMUTABLE_ROOT_V2_SOFT	(1 << 19)
+#define FEATURE_LINK_PROTECTION			(1 << 20)
+#define FEATURE_LINK_PROTECTION_ENFORCE (1 << 21)
 
 #define DEFEX_TM_DEBUG_VIOLATIONS		(1 << 24)
 #define DEFEX_TM_DEBUG_CALLS			(1 << 25)
@@ -143,6 +145,15 @@ struct defex_context {
 	char *target_name_buff;
 	char *process_name_buff;
 	struct cred *cred;
+#ifdef DEFEX_LINK_PROTECTION_ENABLE
+	int dfd;
+	unsigned int open_flags;
+	unsigned int root_grabbed;
+	const struct path *root_path;
+	char *root_name;
+	char *normalized_name;
+	char *root_name_buff;
+#endif //DEFEX_LINK_PROTECTION_ENABLE
 };
 
 extern const char unknown_file[];
@@ -157,6 +168,10 @@ int local_fwrite(struct file *f, loff_t offset, void *ptr, unsigned long bytes);
 unsigned long get_current_sec(void);
 int init_defex_context(struct defex_context *dc, int syscall, struct task_struct *p,
 		struct file *f);
+#ifdef DEFEX_LINK_PROTECTION_ENABLE
+int init_defex_link_context(struct defex_context *dc,struct task_struct *p, int syscall, struct path *target_path,
+	int dfd, const char *file_name, unsigned int open_flags);
+#endif //DEFEX_LINK_PROTECTION_ENABLE
 void release_defex_context(struct defex_context *dc);
 struct file *get_dc_process_file(struct defex_context *dc);
 const struct path *get_dc_process_dpath(struct defex_context *dc);
@@ -183,7 +198,7 @@ static inline loff_t local_fpos(struct file *file)
 /* -------------------------------------------------------------------------- */
 
 int rules_lookup(const char *target_file, int attribute, struct file *f,
-		struct d_tree_item *found_item, int linked_offset);
+		struct d_tree_item *found_item, int linked_offset, int is_system);
 
 /* -------------------------------------------------------------------------- */
 /* Defex init API */

@@ -38,20 +38,6 @@ config FIVE_DEBUG
 	help
 	 Enable the debug mode in the FIVE
 
-config FIVE_CERT_ENG
-    string "FIVE certificate to verify signatures for eng binary"
-    depends on FIVE_DEBUG
-    default "x509_five_eng.der"
-    help
-      Path to CERT which will be built-in to eng binary
-
-config FIVE_CERT_USER
-    string "FIVE certificate to verify signatures for user binary"
-    depends on FIVE
-    default "x509_five_user.der"
-    help
-      Path to CERT which will be built-in to user binary
-
 choice
 	prompt "Default integrity hash algorithm"
 	depends on FIVE

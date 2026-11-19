@@ -109,7 +109,9 @@ static void task_defex_src_exception_test(struct kunit *test)
 	struct defex_context dc;
 
 	init_defex_context(&dc, 0, current, NULL);
-	KUNIT_EXPECT_EQ(test, task_defex_src_exception(&dc), 1);
+	KUNIT_EXPECT_EQ(test,
+			task_defex_src_exception(
+				&dc, feature_immutable_src_open_exception), 1);
 	release_defex_context(&dc);
 	/* Need a situation in which get_dc_process_dpath != NULL to increase coverage */
 #else

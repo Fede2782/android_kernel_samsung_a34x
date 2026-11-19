@@ -21,6 +21,8 @@
 #define DBG_SET_IMR_STATUS	7
 #define DBG_GET_LOG		8
 #define DBG_GET_FEATURES	9
+#define DBG_SET_IMR_V2_STATUS 10
+#define DBG_SET_LP_STATUS 11
 
 #define MAX_DATA_LEN		300
 #define MAX_MSG_LEN		256

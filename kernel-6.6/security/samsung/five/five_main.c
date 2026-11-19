@@ -24,7 +24,6 @@
 #include <linux/mount.h>
 #include <linux/mman.h>
 #include <linux/slab.h>
-#include <crypto/hash_info.h>
 #include <linux/ptrace.h>
 #include <linux/task_integrity.h>
 #include <linux/debugfs.h>
@@ -58,7 +57,8 @@ static struct workqueue_struct *g_five_workqueue;
 
 static inline void task_integrity_processing(struct task_integrity *tint);
 static inline void task_integrity_done(struct task_integrity *tint);
-static void process_measurement(const struct processing_event_list *params);
+static void process_measurement(const struct processing_event_list *params,
+				struct task_integrity *integrity);
 static inline struct processing_event_list *five_event_create(
 		enum five_event event, struct task_struct *task,
 		struct file *file, int function, gfp_t flags);
@@ -197,7 +197,7 @@ static void work_handler(struct work_struct *in_data)
 		spin_unlock(&intg->list_lock);
 		switch (five_file->event) {
 		case FIVE_VERIFY_BUNCH_FILES: {
-			process_measurement(five_file);
+			process_measurement(five_file, intg);
 			break;
 		}
 		case FIVE_RESET_INTEGRITY: {
@@ -424,7 +424,6 @@ static void five_check_last_writer(struct five_iint_cache *iint,
 		if (!inode_eq_iversion(inode, iint->version))
 			five_set_cache_status(iint, FIVE_FILE_UNKNOWN);
 	}
-	iint->five_signing = false;
 	inode_unlock(inode);
 }
 
@@ -504,12 +503,9 @@ static void process_file(struct task_struct *task,
 		goto out;
 	}
 
-	rc = five_appraise_measurement(task, function, iint, file, NULL);
+	rc = five_appraise_measurement(task, function, iint, file);
 
 out:
-	if (rc && iint)
-		iint->five_flags &= ~FIVE_TRUSTED_FILE;
-
 	result->file = file;
 	result->task = task;
 	result->iint = iint;
@@ -524,10 +520,10 @@ out:
 		result->five_result = 0;
 }
 
-static void process_measurement(const struct processing_event_list *params)
+static void process_measurement(const struct processing_event_list *params,
+				struct task_integrity *integrity)
 {
 	struct task_struct *task = params->task;
-	struct task_integrity *integrity = TASK_INTEGRITY(task);
 	struct file *file = params->file;
 	struct inode *inode = file_inode(file);
 	int function = params->function;
@@ -703,22 +699,6 @@ int five_file_verify(struct task_struct *task, struct file *file)
 	return rc;
 }
 
-int five_hash_algo __ro_after_init = HASH_ALGO_SHA1;
-
-static int __init hash_setup(const char *str)
-{
-	int i;
-
-	for (i = 0; i < HASH_ALGO__LAST; i++) {
-		if (strcmp(str, hash_algo_name[i]) == 0) {
-			five_hash_algo = i;
-			break;
-		}
-	}
-
-	return 1;
-}
-
 int __init init_five(void)
 {
 	int error;
@@ -728,7 +708,6 @@ int __init init_five(void)
 	if (!g_five_workqueue)
 		return -ENOMEM;
 
-	hash_setup(CONFIG_FIVE_DEFAULT_HASH);
 	error = five_init();
 	if (error)
 		return error;
@@ -759,7 +738,8 @@ int __init init_five(void)
 	if (error)
 		return error;
 
-	security_add_hooks(five_lsm_hooks, ARRAY_SIZE(five_lsm_hooks), five_lsmid);
+	security_add_hooks(five_lsm_hooks, ARRAY_SIZE(five_lsm_hooks),
+						five_lsmid);
 
 	if (!error)
 		is_five_initialized = true;

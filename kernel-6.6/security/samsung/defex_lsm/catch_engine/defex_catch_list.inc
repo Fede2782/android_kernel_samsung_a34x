@@ -444,13 +444,13 @@ static const struct local_syscall_struct syscall_catch_arr[DEFEX_CATCH_COUNT] = 
 	SYSCALL_CATCH(write, 0), //-EPERM
 #endif
 #ifdef __NR_writev
-	SYSCALL_CATCH(writev, -EPERM),
+	SYSCALL_CATCH(writev, 0), //-EPERM
 #endif
-#ifdef __NR_pwrite64
-	SYSCALL_CATCH(pwrite64, -EPERM),
+#ifdef __NR_read
+	SYSCALL_CATCH(read, 0), //-EPERM
 #endif
-#ifdef __NR_pwritev
-	SYSCALL_CATCH(pwritev, -EPERM),
+#ifdef __NR_readv
+	SYSCALL_CATCH(readv, 0), //-EPERM
 #endif
 #ifdef __NR_epoll_ctl
 	SYSCALL_CATCH(epoll_ctl, -EINVAL),
