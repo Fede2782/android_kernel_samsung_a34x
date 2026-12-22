@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note
 /*
  *
- * (C) COPYRIGHT 2010-2025 ARM Limited. All rights reserved.
+ * (C) COPYRIGHT 2010-2026 ARM Limited. All rights reserved.
  *
  * This program is free software and is provided to you under the terms of the
  * GNU General Public License version 2 as published by the Free Software
@@ -988,6 +988,9 @@ static int kbase_do_syncset(struct kbase_context *kctx, struct basep_syncset *ss
 	}
 
 	if (!(reg->flags & KBASE_REG_CPU_CACHED))
+		goto out_unlock;
+
+	if (reg->flags & KBASE_REG_DONT_NEED)
 		goto out_unlock;
 
 	start = (uintptr_t)sset->user_addr;
